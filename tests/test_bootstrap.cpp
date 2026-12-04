@@ -14,7 +14,8 @@
 #include <string>
 #include "../source/DefaultIni.h"
 namespace fs=std::filesystem;
-#pragma section(".arfake",read,write,execute)
+#pragma section(".arfake",read,execute)
+#pragma comment(linker,"/SECTION:.arfake,ERW")
 __declspec(allocate(".arfake")) volatile unsigned char fakeImage[0x900000]={1};
 static void Bytes(uintptr_t addr,const void* src,size_t len){
     const auto begin=reinterpret_cast<uintptr_t>(&fakeImage[0]);
@@ -56,8 +57,10 @@ static void PopulateFakeLayout(bool noService){
     Bytes(0x507E10,retArg,sizeof(retArg));Bytes(0x57C660,&ret,1);
     // The synthetic executable section is RX by default. The real menu
     // manager is writable game data: model that protection as well.
+    // Make the whole fixture data/code range writable with the same image
+    // allocation and protection; the linker pragma also specifies ERW.
     DWORD oldData=0;
-    assert(VirtualProtect(reinterpret_cast<void*>(0xBA6748),0x1B78,PAGE_READWRITE,&oldData));
+    assert(VirtualProtect(const_cast<unsigned char*>(&fakeImage[0]),sizeof(fakeImage),PAGE_EXECUTE_READWRITE,&oldData));
     // Simulate the menu's prefs volume, station, active flag and page using
     // the pinned SDK CMenuManager offsets. On audio setup Tick never accesses pools.
     const unsigned char vol=64,radio=1,active=1,page=3;
@@ -101,7 +104,11 @@ int main(int argc,char** argv){
     // Wait for installed native menu call and independently installed game
     // process callback (not for a printed diagnostic or service hook).
     for(int i=0;i<100&&Target(0x579DCC)==0x507000;++i)Sleep(50);
-    assert(Target(0x53E981)!=0x53BEE0&&Target(0x579DCC)!=0x507000&&Target(0x5771AD)!=0x573A00);
+    if(Target(0x53E981)==0x53BEE0||Target(0x579DCC)==0x507000||Target(0x5771AD)==0x573A00){
+        std::cerr<<Read(folder/"SA.AmbientRadio.log")<<std::endl;
+        std::cerr<<"Fixture targets: "<<std::hex<<Target(0x53E981)<<", "<<Target(0x579DCC)<<", "<<Target(0x5771AD)<<std::endl;
+        return 1;
+    }
     using Game=void(__cdecl*)();
     using Name=const char*(__thiscall*)(void*,char);
     using Scroll=void(__thiscall*)(void*,char);
@@ -119,7 +126,10 @@ int main(int argc,char** argv){
         if(i>20){display=name(engine,1);if(display&&std::strcmp(display,"Renamed Playback")==0)break;}
         Sleep(50);
     }
-    assert(display&&std::strcmp(display,"Renamed Playback")==0);
+    if(!display||std::strcmp(display,"Renamed Playback")){
+        std::cerr<<"Unexpected name: "<<(display?display:"<null>")<<'\n'<<Read(folder/"SA.AmbientRadio.log")<<std::endl;
+        return 1;
+    }
     std::cout<<"PASS: "<<mode<<" configured station name returned by actual hook"<<std::endl;
     scroll(menu,1);
     assert(*reinterpret_cast<const unsigned char*>(0xBA6748+0x52)==2);

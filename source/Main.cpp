@@ -82,16 +82,23 @@ double Now(){return std::chrono::duration<double>(clock_type::now()-epoch).count
 std::string Hex(uintptr_t value){
     std::ostringstream out;out<<"0x"<<std::uppercase<<std::hex<<value;return out.str();
 }
-bool Readable(uintptr_t a,size_t bytes) {
-    MEMORY_BASIC_INFORMATION m{};
-    return VirtualQuery(reinterpret_cast<void*>(a),&m,sizeof(m))&&m.State==MEM_COMMIT
-        && !(m.Protect&(PAGE_NOACCESS|PAGE_GUARD)) && a+bytes>=a
-        && a+bytes<=reinterpret_cast<uintptr_t>(m.BaseAddress)+m.RegionSize;
+bool ReadableRange(uintptr_t a,size_t bytes,void* requiredBase=nullptr) {
+    if(!bytes||a+bytes<a)return false;
+    const auto end=a+bytes;
+    while(a<end){
+        MEMORY_BASIC_INFORMATION m{};
+        if(!VirtualQuery(reinterpret_cast<void*>(a),&m,sizeof(m))||m.State!=MEM_COMMIT
+           ||(m.Protect&(PAGE_NOACCESS|PAGE_GUARD))||
+           (requiredBase&&m.AllocationBase!=requiredBase))return false;
+        const auto next=reinterpret_cast<uintptr_t>(m.BaseAddress)+m.RegionSize;
+        if(next<=a)return false;
+        a=next;
+    }
+    return true;
 }
-bool GameAddress(uintptr_t a,size_t bytes) {
-    MEMORY_BASIC_INFORMATION m{};
-    return Readable(a,bytes)&&VirtualQuery(reinterpret_cast<void*>(a),&m,sizeof(m))
-        &&m.AllocationBase==GetModuleHandleW(nullptr);
+bool Readable(uintptr_t a,size_t bytes){return ReadableRange(a,bytes);}
+bool GameAddress(uintptr_t a,size_t bytes){
+    return ReadableRange(a,bytes,GetModuleHandleW(nullptr));
 }
 bool Executable(uintptr_t a) {
     MEMORY_BASIC_INFORMATION m{};
