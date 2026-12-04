@@ -54,13 +54,25 @@ static void PopulateFakeLayout(bool noService){
     const unsigned char nameRet[]={0x31,0xC0,0xC2,4,0};
     Bytes(0x507000,nameRet,sizeof(nameRet));
     Bytes(0x507E10,retArg,sizeof(retArg));Bytes(0x57C660,&ret,1);
+    // The synthetic executable section is RX by default. The real menu
+    // manager is writable game data: model that protection as well.
+    DWORD oldData=0;
+    assert(VirtualProtect(reinterpret_cast<void*>(0xBA6748),0x1B78,PAGE_READWRITE,&oldData));
     // Simulate the menu's prefs volume, station, active flag and page using
     // the pinned SDK CMenuManager offsets. On audio setup Tick never accesses pools.
     const unsigned char vol=64,radio=1,active=1,page=3;
     Bytes(0xBA6748+0x50,&vol,1);Bytes(0xBA6748+0x52,&radio,1);
     Bytes(0xBA6748+0x5C,&active,1);Bytes(0xBA6748+0x15D,&page,1);
 }
+static LONG WINAPI OnException(EXCEPTION_POINTERS* p){
+    std::cerr<<"Fixture exception "<<std::hex<<p->ExceptionRecord->ExceptionCode
+        <<" at "<<p->ExceptionRecord->ExceptionAddress<<std::endl;
+    if(p->ExceptionRecord->ExceptionCode==EXCEPTION_ACCESS_VIOLATION)
+        std::cerr<<"Access to 0x"<<p->ExceptionRecord->ExceptionInformation[1]<<std::endl;
+    return EXCEPTION_CONTINUE_SEARCH;
+}
 int main(int argc,char** argv){
+    SetUnhandledExceptionFilter(OnException);
     const std::string mode=argc>1?argv[1]:"plain";
     const bool plain=mode=="plain", delayed=mode=="delayed", legacy=mode=="legacy", withBass=mode=="with-bass";
     const auto folder=fs::absolute("mods/AmbientRadio");
@@ -108,10 +120,13 @@ int main(int argc,char** argv){
         Sleep(50);
     }
     assert(display&&std::strcmp(display,"Renamed Playback")==0);
+    std::cout<<"PASS: "<<mode<<" configured station name returned by actual hook"<<std::endl;
     scroll(menu,1);
+    assert(*reinterpret_cast<const unsigned char*>(0xBA6748+0x52)==2);
     assert(std::strcmp(name(engine,2),"Custom FM")==0);
     // Cycling backward restores the renamed station.
     scroll(menu,-1);
+    assert(*reinterpret_cast<const unsigned char*>(0xBA6748+0x52)==1);
     assert(std::strcmp(name(engine,1),"Renamed Playback")==0);
     assert(Read(ini)==custom);
     assert(GetModuleHandleW(L"bass.dll")==nullptr);
