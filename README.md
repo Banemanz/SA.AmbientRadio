@@ -15,25 +15,15 @@ not a port for the Definitive Edition, Steam executable or mobile versions.
 1. Open the [Actions tab](https://github.com/Banemanz/SA.AmbientRadio/actions)
    and download the Win32 artifact of a successful build. Extract it once;
    the ASI and DLL are directly inside the artifact.
-2. With the game closed, remove the old `SA.AmbientRadio.asi` (check root,
-   scripts and ModLoader). Put **`SAAmbientRadio.asi` and `bass2.dll` together
-   next to `gta_sa.exe`** for the initial test. The plain ASI filename and root
-   placement avoid loader discovery ambiguity. Keep your existing ASI loader
-   and other mods' `bass.dll` untouched. Do not install two AmbientRadio ASIs.
-3. Launch the game. The mod creates `scripts/SA.AmbientRadio.ini` if absent;
-   it never overwrites an existing INI. Leave the original `audio/CONFIG`
-   and `audio/streams` files in place.
-4. Check `scripts/SA.AmbientRadio.log`. The v3 PE entry writes a marker before
-   C++/Plugin-SDK initialization, even before BASS is located or game hooks
-   are installed. Additional bootstrap markers are beside the ASI and at
-   `%TEMP%\SA.AmbientRadio.bootstrap.log`.
-5. If no fresh markers appear, put the included `SA.RadioProbe.exe` next to
-   `gta_sa.exe` and run it **while the game is open**. Its read-only module
-   snapshot reports whether the running process loaded AmbientRadio, the
-   actual paths and architecture of the files, and the ASI loader modules.
-   Share `SA.RadioProbe.log` and any boot/main logs. If the ASI isn't mapped,
-   its code cannot execute; investigate loader configuration/discovery rather
-   than BASS or radio hooks. The probe never injects or modifies the game.
+2. Put `SAAmbientRadio.asi` and `bass2.dll` together in the game root,
+   `scripts`, or a ModLoader folder. Remove any older copy of the ASI.
+   Leave other mods' `bass.dll` alone.
+3. Launch GTA SA. **`SA.AmbientRadio.ini` is created beside the ASI as soon as
+   Windows loads it**, using the same convention as III.AmbientRadio.
+   An existing INI is never replaced; an existing older INI under
+   `scripts` is also honored. The game directory is located independently
+   of the working directory. Leave the original `audio/CONFIG` and
+   `audio/streams` files in place.
 
 The mod never writes or extracts game audio, and no Rockstar assets are shipped.
 Native radio remains available if BASS initialization or hook validation fails.
@@ -54,7 +44,7 @@ Independent FM | audio/independent.wav
 
 The above is an illustrative excerpt, not the full default list. Keep all desired
 stock entries and append additional stations. Relative custom file paths are
-resolved from the game directory first, then the `scripts` directory. BASS supports common loose formats
+resolved from the game directory first, then the directory containing the INI. BASS supports common loose formats
 including Ogg Vorbis, MP3 and PCM WAV; the inherited IMA ADPCM WAV reader exposes
 a seekable PCM stream and ignores demonstrably invalid WAV fact lengths.
 The stock archive slots are 1–11. A loose stream replacing a stock line in its
@@ -87,7 +77,7 @@ and pages further entries using the normal left/right radio selection inputs.
 
 ### Icons and vehicle assignment
 
-Place PNG files under `scripts/SA.AmbientRadio/icons/`. Default lookups use
+Place PNG files under `SA.AmbientRadio/icons/` beside your INI. Default lookups use
 the configured station name with punctuation/spaces removed, e.g.
 `playbackfm.png`, `krose.png`, `csr1039.png`, `mastersounds983.png`.
 Explicit mappings override that:
@@ -123,9 +113,11 @@ These examples are not inserted into the generated INI.
   selection rules. WCTR is included; User Tracks and emergency/special vehicle
   audio remain native. This is a deliberate first-port limitation.
 - The classic 1.0 US address layout is validated with multiple CALL anchors,
-  even when the executable entry fingerprint has been modified. Audio service
-  hooks chain existing executable CALL targets; other integration groups are
-  checked separately against expected original targets before patching. A
+  even when the executable entry fingerprint has been modified. The SDK-verified CGame::Process callback and frontend audio-service calls
+  drive the update loop on the game thread. BASS/catalog initialization is
+  independent of those callbacks; transient device initialization is retried.
+  Menu metadata is available before audio is loaded. Individual menu draw,
+  name and selection hooks are validated separately. A
   pause-menu or HUD conflict does not disable ambient playback. Player/menu
   replacements remain disabled if safe native volume suppression is unavailable. The only native audio volume interception is
   the radio-track manager's own channel update; cutscene and ambience radio
@@ -149,10 +141,12 @@ msbuild SAAmbientRadio.vcxproj /m /p:Configuration="Release GTASA" /p:Platform=W
 Output: `bin/GTASA/Release/SAAmbientRadio.asi`. Actions automatically runs
 the synthetic archive/timeline/INI tests, IMA decoder and real BASS loop tests,
 builds the pinned SDK and plugin, verifies the actual ASI has no BASS DLL import,
-checks the exact InitializeASI export, and loads the actual ASI in synthetic
-Win32 executables using explicit and legacy loader paths, delayed game-layout
-availability, and the private BASS DLL. The artifact ships the ASI, bass2.dll,
-read-only probe, example INI and this README directly (not a nested ZIP). No game install is needed to build.
+loads the actual ASI from a nested directory with an unrelated working directory,
+checks immediate INI creation and preservation, executes actual patched game
+process and menu selection/name calls, and exercises the real BASS playback
+channels against encrypted original generated Ogg and loose stream fixtures.
+The artifact ships the ASI, bass2.dll, example INI, and README. No game install
+is needed to build.
 
 Linux portable regressions:
 

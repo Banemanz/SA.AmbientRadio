@@ -1,6 +1,6 @@
-// Test the real ASI's load and bootstrap, without GTA/audio archives.
-// Embed a large executable-image section so the second case can model the
-// verified SA 1.0 call layout without any copyrighted game code.
+// Load the actual ASI from a nested mod folder in a synthetic Win32 image.
+// No Rockstar game code or assets. Test real file creation and live native
+// game-process/menu call wrappers rather than startup message text.
 #define NOMINMAX
 #include <windows.h>
 #include <array>
@@ -12,6 +12,7 @@
 #include <iostream>
 #include <sstream>
 #include <string>
+#include "../source/DefaultIni.h"
 namespace fs=std::filesystem;
 #pragma section(".arfake",read,write,execute)
 __declspec(allocate(".arfake")) volatile unsigned char fakeImage[0x900000]={1};
@@ -29,93 +30,92 @@ static void Call(uintptr_t addr,uintptr_t target){
     std::memcpy(code.data()+1,&displacement,4);Bytes(addr,code.data(),code.size());
 }
 static uintptr_t Target(uintptr_t addr){
-    assert(*reinterpret_cast<unsigned char*>(addr)==0xE8);
-    int32_t d=0;std::memcpy(&d,reinterpret_cast<void*>(addr+1),4);
-    return addr+5+d;
+    if(*reinterpret_cast<unsigned char*>(addr)!=0xE8)return 0;
+    int32_t d=0;std::memcpy(&d,reinterpret_cast<void*>(addr+1),4);return addr+5+d;
 }
 static std::string Read(const fs::path& p){
-    std::ifstream file(p);std::ostringstream data;data<<file.rdbuf();return data.str();
+    std::ifstream f(p,std::ios::binary);std::ostringstream data;data<<f.rdbuf();return data.str();
 }
-static void Contains(const std::string& text,const std::string& expected){
-    if(text.find(expected)==std::string::npos){
-        std::cerr<<"Missing diagnostic: "<<expected<<"\nActual log:\n"<<text;
-        std::exit(1);
+static void PopulateFakeLayout(bool noService){
+    const std::array<std::pair<uintptr_t,uintptr_t>,15> calls={{
+        {0x53E981,0x53BEE0},{0x4EA258,0x4D8870},{0x4EB72A,0x5405B0},{0x4EB753,0x5405E0},
+        {0x53E7BC,0x507750},{0x53E98B,0x507750},{0x576C22,0x507750},{0x576F3D,0x507750},
+        {0x5771AD,0x573A00},{0x579538,0x5746F0},{0x579DCC,0x507000},
+        {0x53E4FA,0x507030},{0x47BEDE,0x507E10},{0x489BA2,0x507E10},{0x53D910,0x53BB80}
+    }};
+    for(auto [a,b]:calls){
+        if(noService&&b==0x507750)continue;
+        const unsigned char ret=0xC3;Bytes(b,&ret,1);Call(a,b);
     }
-}
-static void PopulateFakeLayout(){
-        const std::array<std::pair<uintptr_t,uintptr_t>,14> calls={{
-            {0x4EA258,0x4D8870},{0x4EB72A,0x5405B0},{0x4EB753,0x5405E0},
-            {0x53E7BC,0x507750},{0x53E98B,0x507750},{0x576C22,0x507750},{0x576F3D,0x507750},
-            {0x5771AD,0x573A00},{0x579538,0x5746F0},{0x579DCC,0x507000},
-            {0x53E4FA,0x507030},{0x47BEDE,0x507E10},{0x489BA2,0x507E10},{0x53D910,0x53BB80}
-        }};
-        for(auto [a,b]:calls){const unsigned char ret=0xC3;Bytes(b,&ret,1);Call(a,b);}
-        // One unrelated pause-menu hook conflict, plus an existing service
-        // detour that must be chained rather than lost.
-        Call(0x579538,0x507750);
-        const unsigned char ret=0xC3;Bytes(0x507760,&ret,1);Call(0x53E7BC,0x507760);
-
-}
-static std::string WaitContains(const fs::path& path,const std::string& expected){
-    for(int i=0;i<100;++i){auto data=Read(path);if(data.find(expected)!=std::string::npos)return data;Sleep(50);}
-    auto data=Read(path);Contains(data,expected);return data;
+    const unsigned char ret=0xC3;
+    const unsigned char falseRet[]={0x31,0xC0,0xC3};
+    const unsigned char retArg[]={0xC2,4,0};
+    Bytes(0x507150,falseRet,sizeof(falseRet));Bytes(0x507270,falseRet,sizeof(falseRet));
+    const unsigned char nameRet[]={0x31,0xC0,0xC2,4,0};
+    Bytes(0x507000,nameRet,sizeof(nameRet));
+    Bytes(0x507E10,retArg,sizeof(retArg));Bytes(0x57C660,&ret,1);
+    // Simulate the menu's prefs volume, station, active flag and page using
+    // the pinned SDK CMenuManager offsets. On audio setup Tick never accesses pools.
+    const unsigned char vol=64,radio=1,active=1,page=3;
+    Bytes(0xBA6748+0x50,&vol,1);Bytes(0xBA6748+0x52,&radio,1);
+    Bytes(0xBA6748+0x5C,&active,1);Bytes(0xBA6748+0x159,&page,1);
 }
 int main(int argc,char** argv){
     const std::string mode=argc>1?argv[1]:"plain";
-    const bool fake=mode!="plain", delayed=mode=="delayed", legacy=mode=="legacy", withBass=mode=="with-bass";
-    const auto dll=fs::absolute("SAAmbientRadio.asi");
-    const auto log=fs::path("scripts")/"SA.AmbientRadio.log";
-    const auto ini=fs::path("scripts")/"SA.AmbientRadio.ini";
-    assert(fs::exists("bass2.dll")==withBass&&!fs::exists("bass.dll"));
+    const bool plain=mode=="plain", delayed=mode=="delayed", legacy=mode=="legacy", withBass=mode=="with-bass";
+    const auto folder=fs::absolute("mods/AmbientRadio");
+    const auto dll=folder/"SAAmbientRadio.asi";
+    const auto ini=folder/"SA.AmbientRadio.ini";
+    const std::string custom="[SETTINGS]\nAmbientRadio=1\nPlayerRadio=1\nPauseMenuRadio=1\n[STATIONS]\nRenamed Playback | SA:1\nCustom FM | custom.ogg\n";
+    assert(fs::exists(dll));
     assert(reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr))==0x400000);
-    if(!fake){fs::remove(ini);}
-    else {std::ofstream existing(ini,std::ios::app);existing<<"\n# preserve user configuration\n";}
-    if(fake&&!delayed)PopulateFakeLayout();
+    fs::remove(ini);
+    fs::remove("scripts/SA.AmbientRadio.ini");
+    if(!plain){std::ofstream f(ini,std::ios::binary);f<<custom;}
+    if(!plain&&!delayed)PopulateFakeLayout(legacy);
+    // The genuine loader may change working directory; config must stay next to ASI.
+    fs::create_directories("unrelated");
+    fs::current_path("unrelated");
     HMODULE asi=LoadLibraryW(dll.c_str());
-    if(!asi){std::cerr<<"LoadLibrary ASI failed; Win32 "<<GetLastError()<<'\n';return 1;}
-    auto captured=Read(log);
-    Contains(captured,"PE entry reached (before CRT)");
-    Contains(captured,"DllMain entered");
-    Contains(captured,"CRT returned TRUE");
-    Contains(Read(ini),"[STATIONS]");
-    if(fake)Contains(Read(ini),"# preserve user configuration");
+    if(!asi){std::cerr<<"LoadLibrary failed: "<<GetLastError()<<'\n';return 1;}
+    assert(fs::exists(ini)); // immediate PROCESS_ATTACH, no callback or timer required
+    assert(Read(ini)==(plain?std::string(sa_radio::DefaultIniText):custom));
+    assert(!fs::exists("SA.AmbientRadio.ini"));
     auto init=reinterpret_cast<void(__cdecl*)()>(GetProcAddress(asi,"InitializeASI"));
     assert(init);
     if(!legacy)init();
-    if(delayed){
-        Contains(Read(log),"Insufficient classic SA address evidence");
-        Sleep(350);
-        PopulateFakeLayout();
+    if(plain){Sleep(500);assert(FreeLibrary(asi));std::cout<<"PASS: module-adjacent default INI at LoadLibrary, independent of working directory\n";return 0;}
+    if(delayed){Sleep(350);PopulateFakeLayout(false);}
+    // Wait for installed native menu call and independently installed game
+    // process callback (not for a printed diagnostic or service hook).
+    for(int i=0;i<100&&Target(0x579DCC)==0x507000;++i)Sleep(50);
+    assert(Target(0x53E981)!=0x53BEE0&&Target(0x579DCC)!=0x507000&&Target(0x5771AD)!=0x573A00);
+    using Game=void(__cdecl*)();
+    using Name=const char*(__thiscall*)(void*,char);
+    using Scroll=void(__thiscall*)(void*,char);
+    auto name=reinterpret_cast<Name>(Target(0x579DCC));
+    auto scroll=reinterpret_cast<Scroll>(Target(0x5771AD));
+    auto* menu=reinterpret_cast<void*>(0xBA6748);
+    auto* engine=reinterpret_cast<void*>(0xB6BC90);
+    // After actual game callback, renamed native station is shown. The call
+    // wrapper does not depend on the service call (legacy fixture omits all).
+    const char* display=nullptr;
+    for(uint32_t i=1;i<100;++i){
+        Bytes(0xB7CB4C,&i,4);
+        reinterpret_cast<Game>(0x53E981)();
+        // The bootstrap publishes hooks only after initialization; allow time.
+        if(i>20){display=name(engine,1);if(display&&std::strcmp(display,"Renamed Playback")==0)break;}
+        Sleep(50);
     }
-    captured=WaitContains(log,fake?"verified hook bootstrap finished":"INI read: 11 station entries");
-    Contains(captured,"ASI attached; startup diagnostics v3");
-    Contains(captured,"INI read: 11 station entries");
-    assert(!GetModuleHandleW(L"bass.dll")&&!GetModuleHandleW(L"bass2.dll"));
-    if(!fake){
-        Contains(captured,"Insufficient classic SA address evidence");
-        Sleep(350);
-        assert(FreeLibrary(asi));
-        std::cout<<"PASS: real ASI attaches without BASS and emits INI/log on unsupported executable\n";
-        return 0;
-    }
-    Contains(captured,"11/13 original CALL anchors matched");
-    Contains(captured,"chaining existing destination 0x507760");
-    Contains(captured,"Audio Setup: conflicting CALL");
-    Contains(captured,"Effective features: ambient=1 player=1 menu=0");
-    assert(Target(0x579538)==0x507750);
-    assert(Target(0x53E7BC)!=0x507760);
-    // CALL our actual patched service wrapper; the native prior destination
-    // above is a benign RET. Missing private DLL must fail with diagnostics.
-    reinterpret_cast<void(__cdecl*)()>(0x53E7BC)();
-    captured=Read(log);
-    Contains(captured,"First native audio service reached");
-    if(withBass)Contains(captured,"Loaded private BASS:");
-    else {
-        Contains(captured,"Private bass2.dll unavailable; native audio retained");
-        assert(!GetModuleHandleW(L"bass2.dll"));
-    }
-    assert(!GetModuleHandleW(L"bass.dll"));
-    reinterpret_cast<void(__cdecl*)()>(0x53D910)();
-    Contains(Read(log),"Normal shutdown");
-    std::cout<<"PASS: "<<mode<<" loader, verified call layout, native service and BASS diagnostics\n";
+    assert(display&&std::strcmp(display,"Renamed Playback")==0);
+    scroll(menu,1);
+    assert(std::strcmp(name(engine,2),"Custom FM")==0);
+    // Cycling backward restores the renamed station.
+    scroll(menu,-1);
+    assert(std::strcmp(name(engine,1),"Renamed Playback")==0);
+    assert(Read(ini)==custom);
+    assert(GetModuleHandleW(L"bass.dll")==nullptr);
+    (void)withBass; // real BASS catalog/playback tested separately
+    reinterpret_cast<Game>(0x53D910)();
+    std::cout<<"PASS: "<<mode<<" game-process integration, renamed and custom menu cycling, existing INI preserved\n";
 }

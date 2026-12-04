@@ -31,13 +31,8 @@ struct Config {
     float iconScale=.10f,iconY=.05f;
 };
 inline std::string DefaultIni() {return DefaultIniText;}
-inline Config ReadConfig(const fs::path& path) {
-    Config c; std::ifstream f(path);
-    if(!f){
-        std::error_code ec;
-        if(!fs::exists(path,ec)&&!ec){std::ofstream o(path);o<<DefaultIni();o.close();f.open(path);}
-    }
-    std::istringstream fallback(DefaultIni()); std::istream& in=f?static_cast<std::istream&>(f):fallback;
+inline Config ParseConfig(std::istream& in) {
+    Config c;
     std::string section,line; std::map<std::string,double> offsets;
     while(std::getline(in,line)) {
         if(line.compare(0,3,"\xEF\xBB\xBF")==0)line.erase(0,3);
@@ -80,4 +75,16 @@ inline Config ReadConfig(const fs::path& path) {
     c.fullVolumeDistance=(std::min)(c.fullVolumeDistance,c.distance-.5f);
     return c;
 }
+inline Config ReadConfig(const fs::path& path) {
+    std::ifstream f(path);
+    if(!f){
+        std::error_code ec;
+        if(!fs::exists(path,ec)&&!ec){
+            std::ofstream o(path,std::ios::binary);o<<DefaultIni();o.close();f.open(path);
+        }
+    }
+    std::istringstream fallback(DefaultIni());
+    return ParseConfig(f?static_cast<std::istream&>(f):fallback);
+}
+
 }

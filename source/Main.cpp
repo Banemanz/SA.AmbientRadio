@@ -1,5 +1,6 @@
 #define NOMINMAX
 #include "Audio.h"
+#include "InstallPaths.h"
 #include "CMenuManager.h"
 #include "CAudioEngine.h"
 #include "CAEAudioHardware.h"
@@ -20,8 +21,6 @@
 #include <sstream>
 #include <cwctype>
 
-extern "C" HMODULE RadioModule();
-extern "C" void RadioBootStage(const char*);
 
 using namespace sa_radio;
 namespace {
@@ -37,6 +36,7 @@ namespace {
 constexpr int NativeFallback=-3, UserTracks=-2, Off=-1;
 constexpr uintptr_t NativeVolume=0x4D8870; // checked against CALL before redirect
 constexpr uintptr_t NativeService=0x507750;
+constexpr uintptr_t GameProcessSite=0x53E981,NativeGameProcess=0x53BEE0;
 constexpr uintptr_t NativeRetune=0x507E10;
 constexpr uintptr_t NativeScroll=0x573A00, NativePrint=0x5746F0, NativeName=0x507000;
 constexpr uintptr_t NativeNext=0x5405B0, NativePrev=0x5405E0, NativeHud=0x507030;
@@ -52,8 +52,11 @@ Channel& playerChannel=*new Channel;
 Channel& menuChannel=*new Channel;
 std::unordered_map<int,Channel>& ambient=*new std::unordered_map<int,Channel>;
 bool started=false,ready=false,ownedBass=false,control=false,mute=false,menuOpen=false,playerOwned=false;
-bool startAttempted=false,shutdownRequested=false,gameService=false,menuService=false;
-bool haveVolume=false,haveInputs=false,haveMenu=false,haveHud=false;
+bool shutdownRequested=false,gameService=false,menuService=false,gameProcess=false;
+clock_type::time_point nextStart{};
+uint32_t lastTickFrame=~0u;
+uintptr_t gameProcessTarget=0;
+bool haveVolume=false,haveInputs=false,haveMenu=false,haveMenuScroll=false,haveMenuName=false,haveMenuDraw=false,haveHud=false;
 std::array<uintptr_t,4> serviceTargets{};
 uintptr_t shutdownTarget=0;
 int vehicleRef=-1, selected=Off, menuSelected=Off, savedNativePref=0;
@@ -121,7 +124,8 @@ bool Install(const char* group,const std::vector<Hook>& hooks) {
     QueueRadioWorkerLog(std::string(group)+": installed "+std::to_string(hooks.size())+" CALL hook(s)");
     return true;
 }
-bool Valid(int i){return i>=0&&size_t(i)<catalog.size()&&catalog[i].Ready();}
+bool Defined(int i){return i>=0&&size_t(i)<catalog.size();}
+bool Valid(int i){return Defined(i)&&catalog[i].Ready();}
 int ForNative(int id) {
     if(id==12)return UserTracks;
     if(id==13)return Off;
@@ -130,14 +134,15 @@ int ForNative(int id) {
     for(size_t i=0;i<catalog.size();++i)if(catalog[i].slot==id&&i<11)return int(i);
     return NativeFallback;
 }
-int NativeId(int i){return i==UserTracks?12:i==Off?13:Valid(i)?catalog[i].slot:13;}
-const char* Name(int i){return i==UserTracks?"User Tracks":i==Off?"Radio Off":Valid(i)?catalog[i].spec.name.c_str():"Radio Off";}
+int NativeId(int i){return i==UserTracks?12:i==Off?13:Defined(i)?catalog[i].slot:13;}
+const char* Name(int i){return i==UserTracks?"User Tracks":i==Off?"Radio Off":Defined(i)?catalog[i].spec.name.c_str():"Radio Off";}
 int RadioID(){return reinterpret_cast<char(__thiscall*)(CAudioEngine*)>(0x507040)(&AudioEngine);}
 bool ForcedAudio(){
     return reinterpret_cast<bool(__thiscall*)(CAudioEngine*)>(0x507150)(&AudioEngine)
         || reinterpret_cast<bool(__thiscall*)(CAudioEngine*)>(0x507270)(&AudioEngine);
 }
 int Next(int i,int direction) {
+    if(ordered.empty())return Off;
     auto pos=std::find(ordered.begin(),ordered.end(),i);
     int p=pos==ordered.end()?(direction>0?int(ordered.size())-1:0):int(pos-ordered.begin());
     return ordered[Cycle(p,direction,int(ordered.size()))];
@@ -150,7 +155,7 @@ bool Civilian(CVehicle* v) {
 int Assigned(CVehicle* v,int fallback) {
     auto it=config.vehicles.find(v->m_nModelIndex);
     if(it!=config.vehicles.end())for(size_t i=0;i<catalog.size();++i)
-        if(Valid(int(i))&&Lower(catalog[i].spec.name)==it->second)return int(i);
+        if(Defined(int(i))&&Lower(catalog[i].spec.name)==it->second)return int(i);
     return fallback;
 }
 float MusicVolume(){return std::clamp(float(static_cast<unsigned char>(FrontEndMenuManager.m_nPrefsMusicVolume))/64.f,0.f,1.f);}
@@ -161,7 +166,7 @@ void SetPlayer(int i) {
     // Native station bytes never contain custom indices. Keep native radio alive
     // behind a muted channel so its own vehicle/script/mission lifecycle works.
     if(i==UserTracks){pendingRetune=12;passthroughNative=12;}
-    else {pendingRetune=i==Off?1:NativeId(i);passthroughNative=-1;}
+    else {pendingRetune=NativeId(i);passthroughNative=-1;}
     playerChannel.Stop();
 }
 void SetMenu(int i) {
@@ -171,22 +176,40 @@ void SetMenu(int i) {
     savedNativePref=native;persistedMenu=i;persistedMenuProxy=native;
     // Retune native User Tracks normally; custom streams never pass a custom ID.
     AudioEngine.RetuneRadio(char(native));
+    FrontEndMenuManager.SaveSettings();
 }
 int MenuChoice(int pref){return persistedMenuProxy==pref?persistedMenu:ForNative(pref);}
+void BuildStationList(){
+    ordered.clear();catalog.clear();
+    for(size_t i=0;i<config.stations.size();++i){
+        Station entry;entry.spec=config.stations[i];
+        entry.slot=entry.spec.native?entry.spec.native:(i<11?int(i+1):1);
+        catalog.push_back(std::move(entry));
+    }
+    for(size_t i=0;i<catalog.size();++i)
+        if(i<11||catalog[i].spec.native)ordered.push_back(int(i));
+    ordered.push_back(UserTracks);
+    for(size_t i=11;i<catalog.size();++i)if(!catalog[i].spec.native)ordered.push_back(int(i));
+    ordered.push_back(Off);
+    ready=true; // configuration and menu are usable independently of BASS
+}
 void PollCatalog(){
     if(!loading.valid()||loading.wait_for(std::chrono::seconds(0))!=std::future_status::ready)return;
-    try{catalog=loading.get();}catch(const std::exception& e){QueueRadioWorkerLog(e.what());return;}
-    for(size_t i=0;i<catalog.size()&&i<11;++i)if(Valid(int(i)))ordered.push_back(int(i));
-    for(size_t i=11;i<catalog.size();++i)if(Valid(int(i))&&catalog[i].spec.native)ordered.push_back(int(i));
-    if(std::none_of(catalog.begin(),catalog.end(),[](const Station& x){return x.Ready();})){QueueRadioWorkerLog("No usable radio stations; native audio remains untouched");return;}
-    ordered.push_back(UserTracks);
-    for(size_t i=11;i<catalog.size();++i)if(Valid(int(i))&&!catalog[i].spec.native)ordered.push_back(int(i));
-    ordered.push_back(Off);ready=true;
-    QueueRadioWorkerLog("Catalog ready: "+std::to_string(ordered.size()-2)+" playable stations");
+    try{
+        auto loaded=loading.get();
+        if(loaded.size()!=catalog.size())return;
+        // Keep station/name storage stable so returned GXT pointers and menu
+        // choices survive async track loading.
+        for(size_t i=0;i<loaded.size();++i){
+            catalog[i].tracks=std::move(loaded[i].tracks);
+            catalog[i].ends=std::move(loaded[i].ends);
+        }
+        const auto count=std::count_if(catalog.begin(),catalog.end(),[](const Station& x){return x.Ready();});
+        QueueRadioWorkerLog("Playable stations: "+std::to_string(count)+"/"+std::to_string(catalog.size()));
+    }catch(const std::exception& e){QueueRadioWorkerLog(e.what());}
 }
 void Tick() {
-    if(!started)return;
-    PollCatalog();
+    if(started)PollCatalog();
     if(!ready)return;
     const double now=Now();
     const bool menu=FrontEndMenuManager.m_bMenuActive && FrontEndMenuManager.m_nCurrentMenuPage==MENUPAGE_SOUND_SETTINGS;
@@ -200,7 +223,7 @@ void Tick() {
             menuSelected=ForNative(savedNativePref);persistedMenu=menuSelected;persistedMenuProxy=savedNativePref;menuDirty=true;
         }
         playerChannel.Stop();StopAmbient();
-        if(!blocked){mute=menuSelected==Off||menuChannel.Tick(worker,catalog,menuSelected,now,MusicVolume());if(menuSelected==Off)menuChannel.Stop();}
+        if(!blocked){mute=haveVolume&&(menuSelected==Off||(started&&menuChannel.Tick(worker,catalog,menuSelected,now,MusicVolume())));if(menuSelected==Off)menuChannel.Stop();}
         else menuChannel.Stop();
         return;
     }
@@ -208,7 +231,7 @@ void Tick() {
         menuOpen=false;menuChannel.Stop();
         // Audio Setup changes must carry back into the vehicle, including custom
         // IDs represented by the same native preference byte.
-        if(menuDirty&&vehicleRef>=0&&(Valid(menuSelected)||menuSelected==UserTracks||menuSelected==Off))SetPlayer(menuSelected);
+        if(menuDirty&&vehicleRef>=0&&(Defined(menuSelected)||menuSelected==UserTracks||menuSelected==Off))SetPlayer(menuSelected);
         menuDirty=false;
     }
     if(blocked||CReplay::Mode==1||FrontEndMenuManager.m_bMenuActive||CTimer::m_UserPause||CTimer::m_CodePause) {
@@ -237,7 +260,7 @@ void Tick() {
             if(tunedVehicles.size()>1024)tunedVehicles.clear();
             if(selected!=NativeFallback)tunedVehicles[ref]=selected;
             if(selected==UserTracks){passthroughNative=12;if(current!=12)pendingRetune=12;}
-            else {passthroughNative=-1;if(Valid(selected)&&current!=NativeId(selected))pendingRetune=NativeId(selected);}
+            else {passthroughNative=-1;if(Defined(selected)&&current!=NativeId(selected))pendingRetune=NativeId(selected);}
             hudUntil=now+2.5;playerChannel.Stop();
         }
         control=car->m_pDriver==ped;
@@ -250,14 +273,14 @@ void Tick() {
             else if(pad && pad->LastStationJustUp())SetPlayer(Next(selected,-1));
         }
         if(pendingRetune>=0){AudioEngine.RetuneRadio(char(pendingRetune));pendingRetune=-1;}
-        const bool readyToReplace=Valid(selected);
+        const bool readyToReplace=started&&Valid(selected);
         if(readyToReplace)playerOwned=playerChannel.Tick(worker,catalog,selected,now,MusicVolume());
         else playerChannel.Stop();
         mute=playerOwned||selected==Off;
     } else {
         vehicleRef=-1;pendingRetune=-1;playerChannel.Stop();
     }
-    if(!config.ambient||!CPools::ms_pVehiclePool){StopAmbient();return;}
+    if(!started||!config.ambient||!CPools::ms_pVehiclePool){StopAmbient();return;}
     struct Near {int ref,station;float distance,pan;};
     std::vector<Near> emitters;
     auto* pool=CPools::ms_pVehiclePool;
@@ -296,7 +319,7 @@ void __fastcall VolumeHook(CAEAudioHardware* self,void*,short channel,unsigned s
 bool Input(CPad* pad,int direction) {
     auto addr=direction>0?NativeNext:NativePrev;
     const bool pressed=reinterpret_cast<bool(__thiscall*)(CPad*)>(addr)(pad);
-    if(!control)return pressed;
+    if(!InterlockedCompareExchange(&hooksReady,0,0)||!control)return pressed;
     if(pressed&&lastInputFrame!=CTimer::m_FrameCounter){
         lastInputFrame=CTimer::m_FrameCounter;SetPlayer(Next(selected,direction));
     }
@@ -306,7 +329,7 @@ bool __fastcall NextHook(CPad* p,void*){return Input(p,1);}
 bool __fastcall PrevHook(CPad* p,void*){return Input(p,-1);}
 void __fastcall ScriptRetuneHook(CAudioEngine* self,void*,char native) {
     reinterpret_cast<void(__thiscall*)(CAudioEngine*,char)>(NativeRetune)(self,native);
-    if(ready&&config.player&&config.script&&vehicleRef>=0){
+    if(InterlockedCompareExchange(&hooksReady,0,0)&&ready&&config.player&&config.script&&vehicleRef>=0){
         selected=ForNative(native);passthroughNative=native==12?12:-1;
         pendingRetune=-1;playerChannel.Stop();
         if(selected!=NativeFallback)tunedVehicles[vehicleRef]=selected;
@@ -314,22 +337,33 @@ void __fastcall ScriptRetuneHook(CAudioEngine* self,void*,char native) {
     }
 }
 void Start();
+void Frame(){
+    if(!InterlockedCompareExchange(&hooksReady,0,0)||shutdownRequested)return;
+    // Both game-process and frontend service can reach this in the same
+    // frame. The timer counter also advances in FrontendIdle.
+    if(lastTickFrame==CTimer::m_FrameCounter)return;
+    lastTickFrame=CTimer::m_FrameCounter;
+    if(!started&&clock_type::now()>=nextStart)Start();
+    if(started)sa_radio::bass::BASS_SetDevice(bassDevice);
+    Tick();
+}
+void __cdecl GameProcessHook(){
+    reinterpret_cast<void(__cdecl*)()>(gameProcessTarget)();
+    Frame();
+}
 template<size_t Slot> void __fastcall ServiceHook(CAudioEngine* self,void*) {
-    // The first native audio service is a reliable main-thread bootstrap even
-    // if the ASI loader loads after RenderWare initialization.
-    const bool installed=InterlockedCompareExchange(&hooksReady,0,0)!=0;
-    if(installed&&started&&!shutdownRequested)Tick();
+    Frame();
     reinterpret_cast<void(__thiscall*)(CAudioEngine*)>(serviceTargets[Slot])(self);
-    if(installed&&!startAttempted&&!shutdownRequested)Start();
 }
 void __fastcall ScrollHook(CMenuManager* self,void*,char direction) {
-    if(ready&&config.menu&&!ForcedAudio()&&direction){
+    if(InterlockedCompareExchange(&hooksReady,0,0)&&ready&&config.menu&&!ForcedAudio()&&direction){
         if(!menuOpen){menuDirty=false;menuSelected=MenuChoice(self->m_nPrefsRadioStation);savedNativePref=self->m_nPrefsRadioStation;menuOpen=true;}
         SetMenu(Next(menuSelected,direction));
     }else reinterpret_cast<void(__thiscall*)(CMenuManager*,char)>(NativeScroll)(self,direction);
 }
 char* __fastcall NameHook(CAudioEngine* self,void*,char native) {
-    if(ready&&config.menu&&menuOpen&&(Valid(menuSelected)||menuSelected==Off))return const_cast<char*>(Name(menuSelected));
+    Frame();
+    if(InterlockedCompareExchange(&hooksReady,0,0)&&ready&&config.menu&&menuOpen&&(Defined(menuSelected)||menuSelected==Off))return const_cast<char*>(Name(menuSelected));
     return reinterpret_cast<char*(__thiscall*)(CAudioEngine*,char)>(NativeName)(self,native);
 }
 void FontText(float x,float y,float sx,float sy,const char* label,CRGBA rgba) {
@@ -339,7 +373,7 @@ void FontText(float x,float y,float sx,float sy,const char* label,CRGBA rgba) {
     CFont::PrintString(x,y,label);
 }
 RwTexture* Icon(int station) {
-    if(!Valid(station))return nullptr;
+    if(!Defined(station))return nullptr;
     if(!logosLoaded){logosLoaded=true;logos.LoadAllSpritesFromFolder((scriptsDir/"SA.AmbientRadio"/"icons").string());}
     const auto& spec=catalog[station].spec;
     auto key=Lower(spec.name);
@@ -357,8 +391,9 @@ void DrawTexture(RwTexture* tex,float x,float y,float w,float h,CRGBA color) {
     sprite.Draw(x+(w-dw)/2,y+(h-dh)/2,dw,dh,color);
     sprite.m_pTexture=nullptr; // non-owning; native/SpriteLoader retains ownership
 }
-char __fastcall PrintHook(CMenuManager* self,void*) {
-    if(!ready||!config.menu)return reinterpret_cast<char(__thiscall*)(CMenuManager*)>(NativePrint)(self);
+void __fastcall PrintHook(CMenuManager* self,void*) {
+    if(!InterlockedCompareExchange(&hooksReady,0,0)||!ready||!config.menu){reinterpret_cast<void(__thiscall*)(CMenuManager*)>(NativePrint)(self);return;}
+    Frame();
     if(!menuOpen){menuDirty=false;menuSelected=MenuChoice(self->m_nPrefsRadioStation);savedNativePref=self->m_nPrefsRadioStation;menuOpen=true;}
     // Same two-row footprint as SA's stock grid. Additional stations get pages
     // instead of drawing into the User Track Options / Back rows.
@@ -375,7 +410,7 @@ char __fastcall PrintHook(CMenuManager* self,void*) {
         const CRGBA col=config.uniform||active?CRGBA(255,255,255,255):CRGBA(255,0,0,255);
         RwTexture* t=Icon(station);
         if(!t&&station!=Off){
-            int id=station==UserTracks?12:catalog[station].spec.native;
+            int id=station==UserTracks?12:catalog[station].spec.native?catalog[station].spec.native:(station<11?catalog[station].slot:0);
             if(id>=1&&id<=12)t=self->FrontEndSprites[MENUSPRITE_RADIO_PLAYBACK+id-1].m_pTexture;
         }
         if(t)DrawTexture(t,x,y,w,h,col);
@@ -392,10 +427,9 @@ char __fastcall PrintHook(CMenuManager* self,void*) {
         const std::string text=std::to_string(page+1)+"/"+std::to_string((ordered.size()+23)/24);
         FontText(320*sx,279*sy,.4f*sx,.6f*sy,text.c_str(),CRGBA(255,255,255,255));
     }
-    return 0;
 }
 void __fastcall HudHook(CAudioEngine* self,void*) {
-    if(!ready||!config.player||!control||vehicleRef<0||selected==UserTracks||(!playerOwned&&selected!=Off)){
+    if(!InterlockedCompareExchange(&hooksReady,0,0)||!ready||!config.player||!control||vehicleRef<0||selected==UserTracks||(!Defined(selected)&&selected!=Off)){
         reinterpret_cast<void(__thiscall*)(CAudioEngine*)>(NativeHud)(self);return;
     }
     if(Now()>hudUntil)return;
@@ -436,51 +470,46 @@ void Shutdown() {
     QueueRadioWorkerLog("Normal shutdown");
 }
 void __cdecl ShutdownHook(){
-    Shutdown();
+    if(InterlockedCompareExchange(&hooksReady,0,0))Shutdown();
     reinterpret_cast<void(__cdecl*)()>(shutdownTarget)();
 }
 std::string PathText(const fs::path& p){
     const auto bytes=p.u8string();return std::string(reinterpret_cast<const char*>(bytes.data()),bytes.size());
 }
-fs::path ModulePath(HMODULE module){
-    std::wstring name(32768,L'\0');
-    const DWORD count=GetModuleFileNameW(module,name.data(),DWORD(name.size()));
-    if(!count||count>=name.size())return {};
-    name.resize(count);return fs::path(name);
-}
 bool PreparePaths(){
-    gameDir=ModulePath(nullptr).parent_path();
-    if(auto module=RadioModule())asiDir=ModulePath(module).parent_path();
-    if(gameDir.empty())return false;
-    // Preserve the pre-CRT marker. Fallback to the actual ASI directory or
-    // the game root, then continue with in-memory configuration if unwritable.
-    scriptsDir=gameDir/"scripts";
-    for(const auto& folder: {scriptsDir,asiDir,gameDir}){
-        if(folder.empty())continue;
-        std::error_code ec;fs::create_directories(folder,ec);
-        const auto file=folder/"SA.AmbientRadio.log";
-        std::ofstream out(file,std::ios::app);
-        if(out){scriptsDir=folder;logPath=file;break;}
+    gameDir=fs::path(gameFolder);
+    asiDir=fs::path(moduleFolder);
+    if(gameDir.empty()||asiDir.empty())return false;
+    if(!ExistingIni(iniFile))EnsureIni(iniFile);
+    const fs::path path(iniFile);
+    scriptsDir=path.parent_path(); // assets are relative to the actual config
+    if(scriptsDir.empty())scriptsDir=asiDir;
+    logPath=scriptsDir/"SA.AmbientRadio.log";
+    {std::ofstream log(logPath,std::ios::trunc);}
+    // Explicit Win32 reading uses precisely the same path as creation.
+    std::string data;
+    HANDLE f=CreateFileW(path.c_str(),GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_WRITE,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+    if(f!=INVALID_HANDLE_VALUE){
+        LARGE_INTEGER size{};
+        if(GetFileSizeEx(f,&size)&&size.QuadPart>=0&&size.QuadPart<=1024*1024){
+            data.resize(size_t(size.QuadPart));DWORD read=0;
+            if(!ReadFile(f,data.data(),DWORD(data.size()),&read,nullptr)||read!=data.size())data.clear();
+        }
+        CloseHandle(f);
     }
-    QueueRadioWorkerLog("ASI attached; startup diagnostics v3");
-    QueueRadioWorkerLog("Game executable: "+PathText(ModulePath(nullptr)));
-    QueueRadioWorkerLog("ASI directory: "+PathText(asiDir));
-    if(logPath.empty())RadioBootStage("SA.AmbientRadio v3: normal log unwritable; continuing with defaults\r\n");
-    QueueRadioWorkerLog("Configuration directory: "+PathText(scriptsDir));
-    config=ReadConfig(scriptsDir/"SA.AmbientRadio.ini");
-    QueueRadioWorkerLog("INI read: "+std::to_string(config.stations.size())+" station entries");
+    if(data.empty())data=DefaultIni();
+    std::istringstream input(data);config=ParseConfig(input);
+    BuildStationList();
+    QueueRadioWorkerLog("Configured "+std::to_string(config.stations.size())+" stations");
     return true;
 }
 void Start() {
-    if(startAttempted||shutdownRequested)return;
-    startAttempted=true;
+    if(started||shutdownRequested)return;
+    nextStart=clock_type::now()+std::chrono::seconds(2);
     HMODULE pin=nullptr;
     GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_PIN,
         reinterpret_cast<LPCWSTR>(&Start),&pin);
-    QueueRadioWorkerLog("First native audio service reached; initializing private audio runtime");
-    if(!config.ambient&&!config.player&&!config.menu){
-        QueueRadioWorkerLog("No enabled radio features; native audio retained");return;
-    }
+    if(!config.ambient&&!config.player&&!config.menu)return;
     try{
         std::string error;
         // Prefer the ASI's actual directory (also ModLoader installations),
@@ -506,17 +535,17 @@ void Start() {
         }else ownedBass=true;
         bassDevice=sa_radio::bass::BASS_GetDevice();
         if(bassDevice==DWORD(-1)){
-            QueueRadioWorkerLog("BASS returned no playback device");Shutdown();return;
+            QueueRadioWorkerLog("BASS returned no playback device");if(ownedBass)sa_radio::bass::BASS_Free();ownedBass=false;sa_radio::bass::Unload();return;
         }
         QueueRadioWorkerLog("BASS initialized on device "+std::to_string(bassDevice));
-        worker.Start(bassDevice);epoch=clock_type::now();
+        worker.Start(bassDevice);
         auto lists=CopyNativeLists();
         for(size_t i=1;i<lists.size();++i)QueueRadioWorkerLog("Native station "+std::to_string(i)+": "+std::to_string(lists[i].size())+" table entries");
         const auto currentConfig=config;const auto game=gameDir;const auto scripts=scriptsDir;
         loading=worker.Post([lists,currentConfig,game,scripts]{return LoadCatalog(currentConfig,game,scripts,lists);});
         started=true;
         QueueRadioWorkerLog("Archive catalog queued");
-    }catch(const std::exception& e){QueueRadioWorkerLog(std::string("Startup failed: ")+e.what());Shutdown();}
+    }catch(const std::exception& e){QueueRadioWorkerLog(std::string("Startup failed: ")+e.what());worker.Stop();if(ownedBass)sa_radio::bass::BASS_Free();ownedBass=false;sa_radio::bass::Unload();}
 }
 constexpr std::array<uintptr_t,4> ServiceSites={0x53E7BC,0x53E98B,0x576C22,0x576F3D};
 bool ValidateLayout(bool verbose){
@@ -533,8 +562,8 @@ bool ValidateLayout(bool verbose){
     uint32_t entry=0;std::memcpy(&entry,reinterpret_cast<void*>(0x401000),4);
     if(verbose)QueueRadioWorkerLog("Executable fingerprint at 0x401000: "+Hex(entry));
     const bool known=entry==0x53EC8B55||entry==0x16197BE9;
-    const std::array<std::pair<uintptr_t,uintptr_t>,13> anchors={{
-        {0x4EA258,NativeVolume},{0x4EB72A,NativeNext},{0x4EB753,NativePrev},
+    const std::array<std::pair<uintptr_t,uintptr_t>,14> anchors={{
+        {GameProcessSite,NativeGameProcess},{0x4EA258,NativeVolume},{0x4EB72A,NativeNext},{0x4EB753,NativePrev},
         {0x53E7BC,NativeService},{0x53E98B,NativeService},{0x576C22,NativeService},{0x576F3D,NativeService},
         {0x5771AD,NativeScroll},{0x579538,NativePrint},{0x579DCC,NativeName},
         {0x53E4FA,NativeHud},{0x47BEDE,NativeRetune},{0x489BA2,NativeRetune}
@@ -552,6 +581,9 @@ void InstallRuntimeHooks(){
             HMODULE pinned=nullptr;
             GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_PIN,
                 reinterpret_cast<LPCWSTR>(&ValidateLayout),&pinned);
+            gameProcessTarget=CallTarget(GameProcessSite);
+            if(Executable(gameProcessTarget))
+                gameProcess=Install("Game process",{{GameProcessSite,gameProcessTarget,reinterpret_cast<void*>(GameProcessHook)}});
             // Individual audio service call sites: preserve another plugin's
             // existing executable CALL destination rather than overwriting it.
             const std::array<void*,4> serviceHooks={
@@ -569,19 +601,21 @@ void InstallRuntimeHooks(){
                     if(i<2)gameService=true;else menuService=true;
                 }
             }
-            if(!gameService&&!menuService){QueueRadioWorkerLog("No usable audio service CALLs; native audio retained");return;}
             if(config.player||config.menu)haveVolume=Install("Native radio volume",{
                 {0x4EA258,NativeVolume,reinterpret_cast<void*>(VolumeHook)}});
-            if(gameService&&haveVolume&&config.player)haveInputs=Install("Station input",{
+            if((gameProcess||gameService)&&haveVolume&&config.player)haveInputs=Install("Station input",{
                 {0x4EB72A,NativeNext,reinterpret_cast<void*>(NextHook)},
                 {0x4EB753,NativePrev,reinterpret_cast<void*>(PrevHook)}});
-            if(menuService&&haveVolume&&config.menu)haveMenu=Install("Audio Setup",{
-                {0x5771AD,NativeScroll,reinterpret_cast<void*>(ScrollHook)},
-                {0x579538,NativePrint,reinterpret_cast<void*>(PrintHook)},
-                {0x579DCC,NativeName,reinterpret_cast<void*>(NameHook)}});
-            config.ambient=config.ambient&&gameService;
-            config.player=config.player&&gameService&&haveVolume&&haveInputs;
-            config.menu=config.menu&&menuService&&haveVolume&&haveMenu;
+            if(config.menu){
+                haveMenuDraw=Install("Radio logos",{{0x579538,NativePrint,reinterpret_cast<void*>(PrintHook)}});
+                haveMenuName=Install("Radio names",{{0x579DCC,NativeName,reinterpret_cast<void*>(NameHook)}});
+                if(haveMenuDraw||haveMenuName)
+                    haveMenuScroll=Install("Radio selection",{{0x5771AD,NativeScroll,reinterpret_cast<void*>(ScrollHook)}});
+                haveMenu=haveMenuDraw||haveMenuName;
+            }
+            config.ambient=config.ambient&&(gameProcess||gameService);
+            config.player=config.player&&(gameProcess||gameService)&&haveVolume&&haveInputs;
+            config.menu=config.menu&&haveMenu;
             if(config.player){
                 haveHud=Install("Radio HUD",{{0x53E4FA,NativeHud,reinterpret_cast<void*>(HudHook)}});
                 if(config.script){
@@ -598,19 +632,20 @@ void InstallRuntimeHooks(){
             QueueRadioWorkerLog("Effective features: ambient="+std::to_string(config.ambient)
                 +" player="+std::to_string(config.player)+" menu="+std::to_string(config.menu)
                 +" HUD hook="+std::to_string(haveHud));
-            QueueRadioWorkerLog("Hook setup complete; waiting for native audio service");
+
 
 }
 bool IsGameCandidate(){
-    auto name=ModulePath(nullptr).filename().wstring();
+    wchar_t image[PathCapacity]{};GetModuleFileNameW(nullptr,image,PathCapacity);
+    auto name=fs::path(image).filename().wstring();
     for(auto& c:name)c=static_cast<wchar_t>(std::towlower(c));
     return name.rfind(L"gta_sa",0)==0||name.rfind(L"gta-sa",0)==0||name==L"gtasa.exe"
         ||(GameAddress(0x401000,4)&&
             (*reinterpret_cast<const uint32_t*>(0x401000)==0x16197BE9||*reinterpret_cast<const uint32_t*>(0x401000)==0x53EC8B55));
 }
 // Only one installer may run. A partially unpacked Hoodlum image is a
-// retryable state, never a permanent early exit. No game calls before a
-// verified native service hook executes on the game's own thread.
+// retryable state, never a permanent early exit. BASS/catalog work is independent;
+// actual game operations execute only from the native frame hooks.
 bool TryBootstrap(bool verbose){
     if(InterlockedCompareExchange(&bootstrapFinished,0,0))return true;
     if(InterlockedCompareExchange(&bootstrapBusy,1,0))return false;
@@ -623,9 +658,14 @@ bool TryBootstrap(bool verbose){
         }
         if(!ValidateLayout(verbose))return false;
         InstallRuntimeHooks();
-        if(gameService||menuService)InterlockedExchange(&hooksReady,1);
+        if(gameProcess||gameService||menuService||haveMenu){
+            // Load BASS and schedule the archive catalog before any game
+            // callback. A transient device failure is retried by Frame().
+            Start();
+            InterlockedExchange(&hooksReady,1);
+        }
         InterlockedExchange(&bootstrapFinished,1);
-        RadioBootStage("SA.AmbientRadio v3: verified hook bootstrap finished\r\n");
+
         return true;
     }catch(const std::exception& e){
         QueueRadioWorkerLog(std::string("Bootstrap failed: ")+e.what());
@@ -635,9 +675,9 @@ bool TryBootstrap(bool verbose){
 DWORD WINAPI BootstrapWorker(void* heldModule){
     // Modern UAL calls InitializeASI synchronously after LoadLibrary returns.
     // The fallback supports legacy loaders and waits out an early packed image.
-    Sleep(100);
+    Sleep(20);
     if(!InterlockedCompareExchange(&bootstrapFinished,0,0)){
-        RadioBootStage("SA.AmbientRadio v3: deferred bootstrap thread running\r\n");
+
         const bool candidate=IsGameCandidate();
         const unsigned attempts=candidate?150:1;
         for(unsigned i=0;i<attempts;++i){
@@ -646,7 +686,7 @@ DWORD WINAPI BootstrapWorker(void* heldModule){
         }
         if(!InterlockedCompareExchange(&bootstrapFinished,0,0)){
             QueueRadioWorkerLog("Bootstrap could not validate game layout; native audio retained");
-            RadioBootStage("SA.AmbientRadio v3: verified classic game layout not found\r\n");
+
             // An explicit loader callback can still retry later.
         }
     }
@@ -655,7 +695,6 @@ DWORD WINAPI BootstrapWorker(void* heldModule){
 }
 }
 extern "C" void __cdecl InitializeASI(){
-    RadioBootStage("SA.AmbientRadio v3: InitializeASI export called\r\n");
     TryBootstrap(true);
 }
 extern "C" void WINAPI QueueRadioBootstrap(HMODULE module){
@@ -664,14 +703,14 @@ extern "C" void WINAPI QueueRadioBootstrap(HMODULE module){
     HMODULE held=nullptr;
     if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
         reinterpret_cast<LPCWSTR>(&QueueRadioBootstrap),&held)){
-        RadioBootStage("SA.AmbientRadio v3: could not retain module for deferred startup\r\n");return;
+        return;
     }
     HANDLE thread=CreateThread(nullptr,0,BootstrapWorker,held,0,nullptr);
     if(thread){CloseHandle(thread);}
     else {
         // Do not FreeLibrary under the loader lock. A failed thread can still
         // be recovered by the InitializeASI export; the reference is harmless.
-        RadioBootStage("SA.AmbientRadio v3: deferred thread creation failed\r\n");
+
     }
     (void)module;
 }

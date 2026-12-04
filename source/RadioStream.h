@@ -29,24 +29,19 @@ struct ImaBassFile {
     }
 };
 
-inline HSTREAM OpenBroadcastFile(const std::string& path, DWORD flags = BASS_SAMPLE_LOOP) {
+inline HSTREAM OpenBroadcastFile(const std::filesystem::path& path, DWORD flags = BASS_SAMPLE_LOOP) {
     // Inspect the WAV header rather than infer the codec from the file name.
     // Non-IMA formats retain BASS's existing exact-path decoder.
     auto f = std::make_unique<ImaBassFile>();
     if (f->wave.Open(path)) {
-        const bool badFact = f->wave.IgnoredFact();
         const BASS_FILEPROCS procs{ImaBassFile::Close, ImaBassFile::Length, ImaBassFile::Read, ImaBassFile::Seek};
         auto* raw = f.release();
         HSTREAM stream = sa_radio::bass::BASS_StreamCreateFileUser(STREAMFILE_NOBUFFER, flags, &procs, raw);
         if (!stream) ImaBassFile::Close(raw);
         ImaBassFile::Release(raw);
-        if (stream) {
-            QueueRadioWorkerLog("IMA ADPCM: seekable PCM block stream (" + path +
-                (badFact ? "; ignored invalid fact sample count)" : ")"));
-            return stream;
-        }
+        if (stream) return stream;
     }
-    return sa_radio::bass::BASS_StreamCreateFile(FALSE, path.c_str(), 0, 0, flags);
+    return sa_radio::bass::BASS_StreamCreateFile(FALSE, path.c_str(), 0, 0, flags | BASS_UNICODE);
 }
 
 inline double WrapBroadcastMs(double ms, double duration) {

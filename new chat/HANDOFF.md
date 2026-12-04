@@ -122,39 +122,35 @@ anchor counts -> hook groups -> Effective features -> first native audio
 service -> private BASS loaded -> device -> per-station native table counts ->
 catalog ready. The first missing stage is the next debugging target.
 
-## v3: no-log/no-INI investigation
+## Runtime integration revision after v3
 
-The second distributed Win32 ASI was inspected: valid i386 DLL, only
-KERNEL32 imported, no export table, normal CRT entry. Its Windows test had
-proved LoadLibrary/INI/log creation in a synthetic host, not attachment
-inside the user's actual Hoodlum installation. No genuine GTA executable
-is available here; the lack of runtime files alone cannot distinguish
-loader discovery from a failure before C++ initialization.
+User confirmed the prior ASI attached and reached its hook bootstrap, but
+no INI or radio behavior appeared. The old diagnostic-heavy entry point and
+external probe were removed. The port now uses the normal CRT entry and the
+III convention: immediately create SA.AmbientRadio.ini beside the loaded
+module (absolute wide Win32 file operations); preserve pre-existing module
+or legacy scripts/root configuration. Parse exactly those bytes, independent
+of log file availability and CWD.
 
-- BootEntry.cpp is deliberately independent of C++ runtime globals and SDK.
-  Custom x86 PE entry records the first marker and generates the shared
-  default INI using Win32 CREATE_NEW before delegating to normal CRT startup.
-  Markers are mirrored next to the ASI and in the per-user temp folder.
-  Entry TU has stack-cookie generation disabled; CRT remains responsible
-  for normal security-cookie initialization for all other TUs.
-- The exact InitializeASI export supports current Ultimate ASI Loader's
-  post-LoadLibrary callback. DllMain only schedules a retained-reference
-  deferred worker for legacy loaders; no BASS or native hooks under loader
-  lock. One installer wins via Interlocked guards. Existing calls are chained
-  and the first native service waits until hook installation is published.
-- Wait for expected native CALL anchors to become available on the classic
-  filename/known fingerprint for about 30 seconds, allowing initially packed
-  Hoodlum images. Layout failure leaves native game audio untouched.
-- The shipped filename is SAAmbientRadio.asi, with first installation in the
-  game root beside bass2.dll. Remove the old dotted ASI, not other mods' DLLs.
-  Configuration and main log paths remain compatible.
-- tools/RadioProbe.cpp checks live classic-SA processes via read-only Toolhelp
-  snapshots; reports module paths and root/scripts file presence, x86 vs x64,
-  loader hints and temp marker location. No injection, remote writes or
-  alternate loader installation. Run while GTA is still running.
-- Win32 smoke tests use the actual ASI and assert pre-CRT/CRT markers,
-  preservation of existing INI, explicit export and legacy loader invocation,
-  a delayed synthetic gta_sa.exe layout, and private BASS load on the native
-  first-service path. Package the files directly to eliminate the previous
-  double ZIP. If actual game startup still fails, the live probe and the
-  last fresh bootstrap marker establish the next debugging boundary.
+- Start the BASS device and queue catalog construction after native layout
+  validation, independently of an audio-service callback. Retry transient
+  BASS failures on frames. Each BASS caller selects the appropriate device.
+- Verify CGame::Process through Plugin-SDK meta.CGame.h, native CALL at
+  0x53E981 -> 0x53BEE0; hook it in addition to the audio service calls.
+  Deduplicate ticks by CTimer::m_FrameCounter. Menu draw/name also drive
+  frontend updates. Actual game operations run on the main game thread.
+- Build configured station identities and order at initialization, not after
+  all decoding finishes. Keep names and slots stable when audio catalog
+  arrives asynchronously. Invalid/unavailable audio leaves native radio
+  available, and menu names/logos remain functional. Separate menu hook
+  groups; never use a custom station index in game memory. Save native proxy.
+- Cross-checked installed archive structure, XOR key, playlist addresses,
+  radio manager signatures and menu sprites with gta-reversed commit
+  7beed6d04dc4a113dcce06e096c1d432882896de (read-only).
+  The native key is EA 3A C4 A1 9A A8 14 F3 48 B0 D7 23 9D E8 FF F1;
+  absolute pack offsets, track payload offset +0x1F84, lookup size unchanged.
+- Tests now check real files instead of matching bootstrap log strings.
+  Win32 synthetic game process hooks exercise actual custom and renamed
+  station menu selection even with no audio-service calls; genuine BASS
+  tests decode original generated encrypted Ogg audio and start separate
+  ambient, player and menu channels. Live Hoodlum gameplay remains unverified.

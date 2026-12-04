@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstring>
 #include <fstream>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -83,7 +84,7 @@ class ImaWave {
         return true;
     }
 public:
-    bool Open(const std::string& path) {
+    bool Open(const std::filesystem::path& path) {
         file.open(path, std::ios::binary | std::ios::ate);
         if (!file) return false;
         const auto realSize = file.tellg();

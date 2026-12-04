@@ -34,7 +34,7 @@ struct ArchiveBass {
     static BOOL CALLBACK Seek(QWORD n,void* p){return static_cast<ArchiveBass*>(p)->file.Seek(n)?TRUE:FALSE;}
 };
 inline Stream OpenSource(const Source& src,DWORD flags) {
-    if(!src.encrypted)return Stream(OpenBroadcastFile(src.path.string(),flags));
+    if(!src.encrypted)return Stream(OpenBroadcastFile(src.path,flags));
     auto p=std::make_unique<ArchiveBass>();
     if(!p->file.Open(src))return Stream();
     char magic[4]={};if(p->file.Read(magic,4)!=4||std::memcmp(magic,"OggS",4)||!p->file.Seek(0))return Stream();
@@ -78,7 +78,7 @@ inline Catalog LoadCatalog(const Config& config,const fs::path& game,const fs::p
         s.slot=spec.native?spec.native:(i<11?int(i+1):1);
         if(spec.native && archive)for(int id:native[spec.native])s.Add(idx.Track(id));
         else if(!spec.native) {
-            fs::path p=spec.file;
+            fs::path p=fs::u8path(spec.file);
             if(p.is_relative()){
                 std::error_code ec;
                 const auto fromGame=game/p;
