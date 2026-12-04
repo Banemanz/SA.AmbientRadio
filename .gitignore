@@ -1,0 +1,10 @@
+/_deps/
+/bin/
+/obj/
+/package/
+*.exe
+*.obj
+*.pdb
+*.zip
+*.wav
+.vs/
