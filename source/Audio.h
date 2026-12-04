@@ -78,7 +78,12 @@ inline Catalog LoadCatalog(const Config& config,const fs::path& game,const fs::p
         s.slot=spec.native?spec.native:(i<11?int(i+1):1);
         if(spec.native && archive)for(int id:native[spec.native])s.Add(idx.Track(id));
         else if(!spec.native) {
-            fs::path p=spec.file;if(p.is_relative())p=scripts/p;
+            fs::path p=spec.file;
+            if(p.is_relative()){
+                std::error_code ec;
+                const auto fromGame=game/p;
+                p=fs::exists(fromGame,ec)?fromGame:scripts/p;
+            }
             s.Add({p,0,0,false});
         }
         QueueRadioWorkerLog("Station "+spec.name+": "+std::to_string(s.tracks.size())+" tracks, "+std::to_string(s.ends.empty()?0:s.ends.back())+" seconds");
@@ -128,6 +133,7 @@ public:
     void Stop(){Cancel();stream=Stream();station=-1;retryAfter=0;}
     bool Tick(Worker& work,const Catalog& catalog,int requested,double now,float volume,float pan=0) {
         if(requested<0 || size_t(requested)>=catalog.size() || !catalog[requested].Ready()){Stop();return false;}
+        volume=std::clamp(volume,0.f,1.f);
         const auto& s=catalog[requested];
         auto pos=Locate(s.ends,now+s.spec.offset);
         if(station!=requested||track!=pos.track){

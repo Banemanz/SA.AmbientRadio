@@ -24,14 +24,15 @@ struct Config {
     std::map<std::string,std::string> icons;
     std::map<int,std::string> vehicles;
     std::set<int> noRadio;
-    bool ambient=true, player=true, menu=true, hud=false, uniform=true, square=true, autoTune=true;
+    bool ambient=true, player=true, menu=true, hud=false, uniform=true, square=true, autoTune=true, script=true;
     float distance=24, fullVolumeDistance=5, ambientVolume=.8f, insideVolume=.45f;
     int maxCars=6;
+    float iconScale=.10f,iconY=.05f;
 };
 inline std::string DefaultIni() {
-    std::string s="# SA.AmbientRadio - station files are relative to this INI (or absolute).\n"
+    std::string s="# SA.AmbientRadio - station files are relative to the game folder (scripts fallback, or absolute).\n"
       "# SA:1 through SA:11 read the installed game's native archives.\n"
-      "[SETTINGS]\nAmbientRadio=1\nPlayerRadio=1\nPauseMenuRadio=1\nRadioIconHud=0\nMenuRadioUniformHighlight=1\nMenuRadioSelectionSquare=1\nRadioAutoTune=1\nAmbientRadioDistance=24\nFullVolumeDistance=5\nAmbientRadioVolume=0.8\nInsideVehicleVolume=0.45\nMaxAmbientCars=6\n\n[STATIONS]\n";
+      "[SETTINGS]\nAmbientRadio=1\nPlayerRadio=1\nPauseMenuRadio=1\nRadioIconHud=0\nMenuRadioUniformHighlight=1\nMenuRadioSelectionSquare=1\nRadioAutoTune=1\nScriptIntegration=1\nRadioIconScale=0.10\nRadioIconY=0.05\nAmbientRadioDistance=24\nFullVolumeDistance=5\nAmbientRadioVolume=0.8\nInsideVehicleVolume=0.45\nMaxAmbientCars=6\n\n[STATIONS]\n";
     for(size_t i=0;i<Names.size();++i)s+=std::string(Names[i])+" | SA:"+std::to_string(i+1)+"\n";
     return s+"\n[STATIONICONS]\n# Station Name | png_basename\n\n[VEHICLES]\n# model ID | Station Name\n\n[NORADIO]\n# model ID\n\n[STARTOFFSET]\n# Station Name | seconds\n";
 }
@@ -58,10 +59,13 @@ inline Config ReadConfig(const fs::path& path) {
                 else if(key=="menuradiouniformhighlight")c.uniform=n!=0;
                 else if(key=="menuradioselectionsquare")c.square=n!=0;
                 else if(key=="radioautotune")c.autoTune=n!=0;
+                else if(key=="scriptintegration")c.script=n!=0;
+                else if(key=="radioiconscale")c.iconScale=float(std::clamp(n,.02,.6));
+                else if(key=="radioicony")c.iconY=float(std::clamp(n,0.,.85));
                 else if(key=="ambientradiodistance")c.distance=float(std::clamp(n,1.,150.));
-                else if(key=="fullvolumedistance")c.fullVolumeDistance=float(std::clamp(n,0.,149.));
-                else if(key=="ambientradiovolume")c.ambientVolume=float(std::clamp(n,0.,1.));
-                else if(key=="insidevehiclevolume")c.insideVolume=float(std::clamp(n,0.,1.));
+                else if((key=="fullvolumedistance"||key=="ambientradiofullvolumedistance"))c.fullVolumeDistance=float(std::clamp(n,0.,149.));
+                else if(key=="ambientradiovolume")c.ambientVolume=float(std::clamp(n,0.,2.));
+                else if((key=="insidevehiclevolume"||key=="ambientradioincarvolume"))c.insideVolume=float(std::clamp(n,0.,1.));
                 else if(key=="maxambientcars")c.maxCars=int(std::clamp(n,0.,16.));
             } else if(section=="[stations]" && !key.empty() && !val.empty() && c.stations.size()<120) {
                 int native=0; if(Lower(val).rfind("sa:",0)==0) { native=std::stoi(val.substr(3));if(native<1||native>11)continue; }
@@ -69,7 +73,9 @@ inline Config ReadConfig(const fs::path& path) {
             } else if(section=="[stationicons]" && !val.empty())c.icons[Lower(key)]=val;
             else if(section=="[vehicles]" && !val.empty())c.vehicles[std::stoi(key)]=Lower(val);
             else if(section=="[noradio]")c.noRadio.insert(std::stoi(key));
-            else if(section=="[startoffset]") { double n=std::stod(val);if(std::isfinite(n))offsets[Lower(key)]=n; }
+            else if(section=="[startoffset]") { double n=std::stod(val);
+                const auto colon=val.find(':');if(colon!=std::string::npos)n=n*60+std::stod(val.substr(colon+1));
+                if(std::isfinite(n))offsets[Lower(key)]=n; }
         }catch(const std::exception&){}
     }
     for(auto& s:c.stations){auto it=offsets.find(Lower(s.name));if(it!=offsets.end())s.offset=it->second;}

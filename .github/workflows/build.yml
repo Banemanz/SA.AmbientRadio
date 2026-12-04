@@ -73,6 +73,7 @@ jobs:
           Copy-Item 'bin/GTASA/Release/SA.AmbientRadio.asi' package/
           Copy-Item "$env:PLUGIN_SDK_DIR\shared\bass\bass.dll" package/
           Copy-Item README.md,SA.AmbientRadio.ini.example package/
+          Copy-Item "new chat" package/ -Recurse
           Compress-Archive -Path package/* -DestinationPath SA.AmbientRadio-Win32.zip -Force
       - uses: actions/upload-artifact@v4
         with:

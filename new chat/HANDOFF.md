@@ -20,6 +20,7 @@ Hoodlum. Compatible Compact is gated by the same actual CALL targets.
 | 579538 | 5746F0 | CMenuManager::PrintRadioStationList |
 | 579DCC | 507000 | CAudioEngine::GetRadioStationName |
 | 53E4FA | 507030 | CAudioEngine::DisplayRadioStationName |
+| 47BEDE, 489BA2 | 507E10 | SCM retune call sites, original retained |
 
 Other native addresses: 507040 actual signed station getter (SDK wrapper
 incorrectly instantiates a bool return), 507150 cutscene status, 507270
@@ -58,8 +59,7 @@ when a replacement is playing; this incurs duplicate native decoding and
 may retain short native tuning effects. Native DJ/advert/mission-sensitive
 broadcast scheduling is not yet recreated; the schedule is deterministic.
 The additional station page is controlled through the stock radio option's
-left/right input, not custom mouse hit-testing. Per-session custom selection
-is not part of native saved settings. User Tracks/emergency/special audio stay
+left/right input, not custom mouse hit-testing. Per-session custom selection is tracked by pool reference and propagated from Audio Setup; it is not part of native saved settings. User Tracks/emergency/special audio stay
 native. Other ASIs that redirect any required CALL cause a fail-closed startup.
 No game executable or real audio banks were available for live validation.
 

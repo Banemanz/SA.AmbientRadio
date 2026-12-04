@@ -41,7 +41,7 @@ Independent FM | audio/independent.wav
 
 The above is an illustrative excerpt, not the full default list. Keep all desired
 stock entries and append additional stations. Relative custom file paths are
-resolved from the `scripts` directory. BASS supports common loose formats
+resolved from the game directory first, then the `scripts` directory. BASS supports common loose formats
 including Ogg Vorbis, MP3 and PCM WAV; the inherited IMA ADPCM WAV reader exposes
 a seekable PCM stream and ignores demonstrably invalid WAV fact lengths.
 The stock archive slots are 1–11. A loose stream replacing a stock line in its
@@ -56,7 +56,10 @@ native ID, never an out-of-range station index.
 | RadioIconHud | 0 | Show loaded logo instead of tuning text |
 | MenuRadioUniformHighlight | 1 | Full-color selected and unselected logos |
 | MenuRadioSelectionSquare | 1 | White square in uniform mode; independent toggle |
-| RadioAutoTune | 1 | Prefer the native current station when entering vehicles |
+| RadioAutoTune | 1 | Prefer the native current station when entering new vehicles |
+| ScriptIntegration | 1 | Observe the two verified native SCM retune call sites |
+| RadioIconScale | 0.10 | HUD icon height relative to screen |
+| RadioIconY | 0.05 | HUD icon top position relative to screen |
 | AmbientRadioDistance | 24 | Maximum distance in world units |
 | FullVolumeDistance | 5 | Distance at full ambient gain |
 | AmbientRadioVolume | 0.8 | Ambient gain multiplier |
@@ -110,7 +113,7 @@ These examples are not inserted into the generated INI.
   CALL targets before patching. The only native audio volume interception is
   the radio-track manager's own channel update; cutscene and ambience radio
   overrides retain priority. Missing or failed streams do not silence native
-  playback. Custom selection is session-local; the native settings file retains
+  playback. Custom selection is remembered per vehicle reference and transferred from Audio Setup during the session; the native settings file retains
   only valid stock/proxy values.
 - Native mouse input can still change stock preferences; custom stations are
   selected through the normal radio cycling input. Custom logo mouse hit-testing

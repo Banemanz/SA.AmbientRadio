@@ -1,4 +1,4 @@
-# SA.AmbientRadio - station files are relative to this INI (or absolute).
+# SA.AmbientRadio - station files are relative to the game folder (scripts fallback, or absolute).
 # SA:1 through SA:11 read the installed game's native archives.
 [SETTINGS]
 AmbientRadio=1
@@ -8,6 +8,9 @@ RadioIconHud=0
 MenuRadioUniformHighlight=1
 MenuRadioSelectionSquare=1
 RadioAutoTune=1
+ScriptIntegration=1
+RadioIconScale=0.10
+RadioIconY=0.05
 AmbientRadioDistance=24
 FullVolumeDistance=5
 AmbientRadioVolume=0.8
