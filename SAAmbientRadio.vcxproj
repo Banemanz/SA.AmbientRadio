@@ -77,7 +77,7 @@
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
-      <EntryPointSymbol>_RadioDllEntry@12</EntryPointSymbol>
+      <EntryPointSymbol>RadioDllEntry@12</EntryPointSymbol>
       <ModuleDefinitionFile>source\SAAmbientRadio.def</ModuleDefinitionFile>
       <GenerateDebugInformation>false</GenerateDebugInformation>
       <EnableCOMDATFolding>true</EnableCOMDATFolding>
@@ -105,7 +105,7 @@
     </ClCompile>
     <Link>
       <SubSystem>Windows</SubSystem>
-      <EntryPointSymbol>_RadioDllEntry@12</EntryPointSymbol>
+      <EntryPointSymbol>RadioDllEntry@12</EntryPointSymbol>
       <ModuleDefinitionFile>source\SAAmbientRadio.def</ModuleDefinitionFile>
       <GenerateDebugInformation>true</GenerateDebugInformation>
       <AdditionalDependencies>plugin_d.lib;Xinput.lib;%(AdditionalDependencies)</AdditionalDependencies>
