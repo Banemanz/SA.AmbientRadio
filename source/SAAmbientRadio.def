@@ -1,0 +1,3 @@
+LIBRARY SAAmbientRadio
+EXPORTS
+    InitializeASI

@@ -42,15 +42,7 @@ static void Contains(const std::string& text,const std::string& expected){
         std::exit(1);
     }
 }
-int main(int argc,char**){
-    const auto dll=fs::absolute("SA.AmbientRadio.asi");
-    const auto log=fs::path("scripts")/"SA.AmbientRadio.log";
-    const auto ini=fs::path("scripts")/"SA.AmbientRadio.ini";
-    assert(!fs::exists("bass2.dll")&&!fs::exists("bass.dll"));
-    assert(reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr))==0x400000);
-    // Separate processes: don't unload an ASI with installed hooks.
-    const bool fake=argc>1;
-    if(fake){
+static void PopulateFakeLayout(){
         const std::array<std::pair<uintptr_t,uintptr_t>,14> calls={{
             {0x4EA258,0x4D8870},{0x4EB72A,0x5405B0},{0x4EB753,0x5405E0},
             {0x53E7BC,0x507750},{0x53E98B,0x507750},{0x576C22,0x507750},{0x576F3D,0x507750},
@@ -62,16 +54,46 @@ int main(int argc,char**){
         // detour that must be chained rather than lost.
         Call(0x579538,0x507750);
         const unsigned char ret=0xC3;Bytes(0x507760,&ret,1);Call(0x53E7BC,0x507760);
-    }
+
+}
+static std::string WaitContains(const fs::path& path,const std::string& expected){
+    for(int i=0;i<100;++i){auto data=Read(path);if(data.find(expected)!=std::string::npos)return data;Sleep(50);}
+    auto data=Read(path);Contains(data,expected);return data;
+}
+int main(int argc,char** argv){
+    const std::string mode=argc>1?argv[1]:"plain";
+    const bool fake=mode!="plain", delayed=mode=="delayed", legacy=mode=="legacy", withBass=mode=="with-bass";
+    const auto dll=fs::absolute("SAAmbientRadio.asi");
+    const auto log=fs::path("scripts")/"SA.AmbientRadio.log";
+    const auto ini=fs::path("scripts")/"SA.AmbientRadio.ini";
+    assert(fs::exists("bass2.dll")==withBass&&!fs::exists("bass.dll"));
+    assert(reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr))==0x400000);
+    if(!fake){fs::remove(ini);}
+    else {std::ofstream existing(ini,std::ios::app);existing<<"\n# preserve user configuration\n";}
+    if(fake&&!delayed)PopulateFakeLayout();
     HMODULE asi=LoadLibraryW(dll.c_str());
     if(!asi){std::cerr<<"LoadLibrary ASI failed; Win32 "<<GetLastError()<<'\n';return 1;}
     auto captured=Read(log);
-    Contains(captured,"ASI attached; startup diagnostics v2");
-    Contains(captured,"INI read: 11 station entries");
+    Contains(captured,"PE entry reached (before CRT)");
+    Contains(captured,"DllMain entered");
+    Contains(captured,"CRT returned TRUE");
     Contains(Read(ini),"[STATIONS]");
+    if(fake)Contains(Read(ini),"# preserve user configuration");
+    auto init=reinterpret_cast<void(__cdecl*)()>(GetProcAddress(asi,"InitializeASI"));
+    assert(init);
+    if(!legacy)init();
+    if(delayed){
+        Contains(Read(log),"Insufficient classic SA address evidence");
+        Sleep(350);
+        PopulateFakeLayout();
+    }
+    captured=WaitContains(log,fake?"verified hook bootstrap finished":"INI read: 11 station entries");
+    Contains(captured,"ASI attached; startup diagnostics v3");
+    Contains(captured,"INI read: 11 station entries");
     assert(!GetModuleHandleW(L"bass.dll")&&!GetModuleHandleW(L"bass2.dll"));
     if(!fake){
         Contains(captured,"Insufficient classic SA address evidence");
+        Sleep(350);
         assert(FreeLibrary(asi));
         std::cout<<"PASS: real ASI attaches without BASS and emits INI/log on unsupported executable\n";
         return 0;
@@ -87,9 +109,13 @@ int main(int argc,char**){
     reinterpret_cast<void(__cdecl*)()>(0x53E7BC)();
     captured=Read(log);
     Contains(captured,"First native audio service reached");
-    Contains(captured,"Private bass2.dll unavailable; native audio retained");
-    assert(!GetModuleHandleW(L"bass.dll")&&!GetModuleHandleW(L"bass2.dll"));
+    if(withBass)Contains(captured,"Loaded private BASS:");
+    else {
+        Contains(captured,"Private bass2.dll unavailable; native audio retained");
+        assert(!GetModuleHandleW(L"bass2.dll"));
+    }
+    assert(!GetModuleHandleW(L"bass.dll"));
     reinterpret_cast<void(__cdecl*)()>(0x53D910)();
     Contains(Read(log),"Normal shutdown");
-    std::cout<<"PASS: modified 1.0-style call layout; independent hooks, late bootstrap and missing bass2.dll fallback\n";
+    std::cout<<"PASS: "<<mode<<" loader, verified call layout, native service and BASS diagnostics\n";
 }

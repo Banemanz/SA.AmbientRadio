@@ -5,7 +5,7 @@ Uses the installed game's own radio streams, or user-supplied audio files, on a
 shared continuous broadcast clock. Nearby occupied, running civilian vehicles
 emit their configured station, and tuning in does not restart the broadcast.
 
-**First integration build:** the archive/config/IMA logic is covered by
+**Integration build:** the archive/config/IMA logic is covered by
 regression tests. Actual gameplay, all menu resolutions and compatibility with
 other ASIs still require in-game validation on the target executable. This is
 not a port for the Definitive Edition, Steam executable or mobile versions.
@@ -13,21 +13,27 @@ not a port for the Definitive Edition, Steam executable or mobile versions.
 ## Installation
 
 1. Open the [Actions tab](https://github.com/Banemanz/SA.AmbientRadio/actions)
-   and download the Win32 artifact of a successful build.
-2. Install a compatible ASI loader. Put **both** `SA.AmbientRadio.asi` and
-   `bass2.dll` in the game's `scripts` directory (or together in a ModLoader
-   mod directory). The new ASI loads the private DLL explicitly; it also checks
-   the game root. Leave any other mod's `bass.dll` untouched.
-   The previous build's `bass.dll` is no longer needed by this mod.
-3. Optionally copy `SA.AmbientRadio.ini.example` to
-   `scripts/SA.AmbientRadio.ini`. Otherwise a clean INI is generated on startup.
-4. Leave the original `audio/CONFIG` and `audio/streams` files in place.
-   See `scripts/SA.AmbientRadio.log` for attach, executable fingerprint,
-   hook, BASS and archive/codec diagnostics. If `scripts` is not writable,
-   diagnostics fall back to the ASI directory or game root.
-   The INI and initial log are created before any game hook or BASS load.
-   If neither appears, the ASI loader did not attach the DLL (or the locations
-   are not writable); check the ASI loader's own log.
+   and download the Win32 artifact of a successful build. Extract it once;
+   the ASI and DLL are directly inside the artifact.
+2. With the game closed, remove the old `SA.AmbientRadio.asi` (check root,
+   scripts and ModLoader). Put **`SAAmbientRadio.asi` and `bass2.dll` together
+   next to `gta_sa.exe`** for the initial test. The plain ASI filename and root
+   placement avoid loader discovery ambiguity. Keep your existing ASI loader
+   and other mods' `bass.dll` untouched. Do not install two AmbientRadio ASIs.
+3. Launch the game. The mod creates `scripts/SA.AmbientRadio.ini` if absent;
+   it never overwrites an existing INI. Leave the original `audio/CONFIG`
+   and `audio/streams` files in place.
+4. Check `scripts/SA.AmbientRadio.log`. The v3 PE entry writes a marker before
+   C++/Plugin-SDK initialization, even before BASS is located or game hooks
+   are installed. Additional bootstrap markers are beside the ASI and at
+   `%TEMP%\SA.AmbientRadio.bootstrap.log`.
+5. If no fresh markers appear, put the included `SA.RadioProbe.exe` next to
+   `gta_sa.exe` and run it **while the game is open**. Its read-only module
+   snapshot reports whether the running process loaded AmbientRadio, the
+   actual paths and architecture of the files, and the ASI loader modules.
+   Share `SA.RadioProbe.log` and any boot/main logs. If the ASI isn't mapped,
+   its code cannot execute; investigate loader configuration/discovery rather
+   than BASS or radio hooks. The probe never injects or modifies the game.
 
 The mod never writes or extracts game audio, and no Rockstar assets are shipped.
 Native radio remains available if BASS initialization or hook validation fails.
@@ -140,12 +146,13 @@ Build `plugin_sa` first, set `PLUGIN_SDK_DIR`, then:
 msbuild SAAmbientRadio.vcxproj /m /p:Configuration="Release GTASA" /p:Platform=Win32
 ```
 
-Output: `bin/GTASA/Release/SA.AmbientRadio.asi`. Actions automatically runs
+Output: `bin/GTASA/Release/SAAmbientRadio.asi`. Actions automatically runs
 the synthetic archive/timeline/INI tests, IMA decoder and real BASS loop tests,
 builds the pinned SDK and plugin, verifies the actual ASI has no BASS DLL import,
-loads it in a synthetic Win32 executable (including a modified call layout)
-with no audio runtime present, and packages the ASI, private bass2.dll, example
-INI and this README. No game install is needed to build.
+checks the exact InitializeASI export, and loads the actual ASI in synthetic
+Win32 executables using explicit and legacy loader paths, delayed game-layout
+availability, and the private BASS DLL. The artifact ships the ASI, bass2.dll,
+read-only probe, example INI and this README directly (not a nested ZIP). No game install is needed to build.
 
 Linux portable regressions:
 

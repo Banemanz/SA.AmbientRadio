@@ -1,5 +1,4 @@
 #define NOMINMAX
-#include "plugin.h"
 #include "Audio.h"
 #include "CMenuManager.h"
 #include "CAudioEngine.h"
@@ -19,6 +18,10 @@
 #include <unordered_map>
 #include <iomanip>
 #include <sstream>
+#include <cwctype>
+
+extern "C" HMODULE RadioModule();
+extern "C" void RadioBootStage(const char*);
 
 using namespace sa_radio;
 namespace {
@@ -59,6 +62,8 @@ int persistedMenu=NativeFallback, persistedMenuProxy=-1;
 DWORD bassDevice=0;
 double hudUntil=0;
 fs::path gameDir,scriptsDir,asiDir;
+volatile LONG bootstrapBusy=0,bootstrapFinished=0,hooksReady=0;
+bool pathsPrepared=false;
 plugin::SpriteLoader logos;
 bool logosLoaded=false, menuDirty=false;
 std::unordered_map<int,int> tunedVehicles;
@@ -312,9 +317,10 @@ void Start();
 template<size_t Slot> void __fastcall ServiceHook(CAudioEngine* self,void*) {
     // The first native audio service is a reliable main-thread bootstrap even
     // if the ASI loader loads after RenderWare initialization.
-    if(started&&!shutdownRequested)Tick();
+    const bool installed=InterlockedCompareExchange(&hooksReady,0,0)!=0;
+    if(installed&&started&&!shutdownRequested)Tick();
     reinterpret_cast<void(__thiscall*)(CAudioEngine*)>(serviceTargets[Slot])(self);
-    if(!startAttempted&&!shutdownRequested)Start();
+    if(installed&&!startAttempted&&!shutdownRequested)Start();
 }
 void __fastcall ScrollHook(CMenuManager* self,void*,char direction) {
     if(ready&&config.menu&&!ForcedAudio()&&direction){
@@ -433,6 +439,9 @@ void __cdecl ShutdownHook(){
     Shutdown();
     reinterpret_cast<void(__cdecl*)()>(shutdownTarget)();
 }
+std::string PathText(const fs::path& p){
+    const auto bytes=p.u8string();return std::string(reinterpret_cast<const char*>(bytes.data()),bytes.size());
+}
 fs::path ModulePath(HMODULE module){
     std::wstring name(32768,L'\0');
     const DWORD count=GetModuleFileNameW(module,name.data(),DWORD(name.size()));
@@ -441,25 +450,23 @@ fs::path ModulePath(HMODULE module){
 }
 bool PreparePaths(){
     gameDir=ModulePath(nullptr).parent_path();
-    HMODULE module=nullptr;
-    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-        reinterpret_cast<LPCWSTR>(&PreparePaths),&module);
-    if(module)asiDir=ModulePath(module).parent_path();
+    if(auto module=RadioModule())asiDir=ModulePath(module).parent_path();
     if(gameDir.empty())return false;
-    // Standard location first, then the ASI directory or game root if the
-    // scripts folder is not writable. Always emit a debugger diagnostic.
-    for(const auto& folder: {gameDir/"scripts",asiDir,gameDir}){
+    // Preserve the pre-CRT marker. Fallback to the actual ASI directory or
+    // the game root, then continue with in-memory configuration if unwritable.
+    scriptsDir=gameDir/"scripts";
+    for(const auto& folder: {scriptsDir,asiDir,gameDir}){
         if(folder.empty())continue;
         std::error_code ec;fs::create_directories(folder,ec);
         const auto file=folder/"SA.AmbientRadio.log";
-        std::ofstream out(file,std::ios::trunc);
+        std::ofstream out(file,std::ios::app);
         if(out){scriptsDir=folder;logPath=file;break;}
     }
-    QueueRadioWorkerLog("ASI attached; startup diagnostics v2");
-    QueueRadioWorkerLog("Game executable: "+ModulePath(nullptr).string());
-    QueueRadioWorkerLog("ASI directory: "+asiDir.string());
-    if(logPath.empty())return false;
-    QueueRadioWorkerLog("Configuration directory: "+scriptsDir.string());
+    QueueRadioWorkerLog("ASI attached; startup diagnostics v3");
+    QueueRadioWorkerLog("Game executable: "+PathText(ModulePath(nullptr)));
+    QueueRadioWorkerLog("ASI directory: "+PathText(asiDir));
+    if(logPath.empty())RadioBootStage("SA.AmbientRadio v3: normal log unwritable; continuing with defaults\r\n");
+    QueueRadioWorkerLog("Configuration directory: "+PathText(scriptsDir));
     config=ReadConfig(scriptsDir/"SA.AmbientRadio.ini");
     QueueRadioWorkerLog("INI read: "+std::to_string(config.stations.size())+" station entries");
     return true;
@@ -482,10 +489,10 @@ void Start() {
             if(dir.empty())continue;
             const auto path=dir/"bass2.dll";
             if(sa_radio::bass::LoadPrivate(path,error)){
-                QueueRadioWorkerLog("Loaded private BASS: "+path.string()+"; ABI "+Hex(sa_radio::bass::BASS_GetVersion()));
+                QueueRadioWorkerLog("Loaded private BASS: "+PathText(path)+"; ABI "+Hex(sa_radio::bass::BASS_GetVersion()));
                 break;
             }
-            QueueRadioWorkerLog(path.string()+": "+error);
+            QueueRadioWorkerLog(PathText(path)+": "+error);
         }
         if(!sa_radio::bass::module){
             QueueRadioWorkerLog("Private bass2.dll unavailable; native audio retained");return;
@@ -512,7 +519,7 @@ void Start() {
     }catch(const std::exception& e){QueueRadioWorkerLog(std::string("Startup failed: ")+e.what());Shutdown();}
 }
 constexpr std::array<uintptr_t,4> ServiceSites={0x53E7BC,0x53E98B,0x576C22,0x576F3D};
-bool ValidateLayout(){
+bool ValidateLayout(bool verbose){
     // Do not depend on Plugin-SDK's fragile 0x401000 entry fingerprint or
     // dereference addresses in a non-game host. Multiple independent native
     // CALLs plus the expected data ranges anchor the classic 1.0 US layout.
@@ -521,10 +528,10 @@ bool ValidateLayout(){
        !GameAddress(0x8C9040,12*31*4)||!GameAddress(0x8C9610,12*31*8)||
        !GameAddress(0x8CA1B0,12*31*8)||!GameAddress(0xB74490,8)||
        !GameAddress(0xBA6748,sizeof(CMenuManager))||!GameAddress(0xC17044,8)){
-        QueueRadioWorkerLog("Unsupported executable image layout; no game memory patched");return false;
+        if(verbose)QueueRadioWorkerLog("Executable layout not ready/unsupported; no game memory patched");return false;
     }
     uint32_t entry=0;std::memcpy(&entry,reinterpret_cast<void*>(0x401000),4);
-    QueueRadioWorkerLog("Executable fingerprint at 0x401000: "+Hex(entry));
+    if(verbose)QueueRadioWorkerLog("Executable fingerprint at 0x401000: "+Hex(entry));
     const bool known=entry==0x53EC8B55||entry==0x16197BE9;
     const std::array<std::pair<uintptr_t,uintptr_t>,13> anchors={{
         {0x4EA258,NativeVolume},{0x4EB72A,NativeNext},{0x4EB753,NativePrev},
@@ -534,17 +541,17 @@ bool ValidateLayout(){
     }};
     size_t matches=0;
     for(const auto& a:anchors)if(CallTarget(a.first)==a.second)++matches;
-    QueueRadioWorkerLog(std::string(known?"Known 1.0 US entry fingerprint":"Modified/unknown entry fingerprint")
+    if(verbose||matches>=(known?3u:5u))QueueRadioWorkerLog(std::string(known?"Known 1.0 US entry fingerprint":"Modified/unknown entry fingerprint")
         +"; "+std::to_string(matches)+"/"+std::to_string(anchors.size())+" original CALL anchors matched");
     if(matches<(known?3u:5u)){
-        QueueRadioWorkerLog("Insufficient classic SA address evidence; native audio retained");return false;
+        if(verbose)QueueRadioWorkerLog("Insufficient classic SA address evidence; waiting for executable");return false;
     }
     return true;
 }
-struct Plugin {
-    Plugin() {
-        try{
-            if(!PreparePaths()||!ValidateLayout())return;
+void InstallRuntimeHooks(){
+            HMODULE pinned=nullptr;
+            GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_PIN,
+                reinterpret_cast<LPCWSTR>(&ValidateLayout),&pinned);
             // Individual audio service call sites: preserve another plugin's
             // existing executable CALL destination rather than overwriting it.
             const std::array<void*,4> serviceHooks={
@@ -592,7 +599,79 @@ struct Plugin {
                 +" player="+std::to_string(config.player)+" menu="+std::to_string(config.menu)
                 +" HUD hook="+std::to_string(haveHud));
             QueueRadioWorkerLog("Hook setup complete; waiting for native audio service");
-        }catch(const std::exception& e){QueueRadioWorkerLog(std::string("Attach failed: ")+e.what());}
+
+}
+bool IsGameCandidate(){
+    auto name=ModulePath(nullptr).filename().wstring();
+    for(auto& c:name)c=static_cast<wchar_t>(std::towlower(c));
+    return name.rfind(L"gta_sa",0)==0||name.rfind(L"gta-sa",0)==0||name==L"gtasa.exe"
+        ||(GameAddress(0x401000,4)&&
+            (*reinterpret_cast<const uint32_t*>(0x401000)==0x16197BE9||*reinterpret_cast<const uint32_t*>(0x401000)==0x53EC8B55));
+}
+// Only one installer may run. A partially unpacked Hoodlum image is a
+// retryable state, never a permanent early exit. No game calls before a
+// verified native service hook executes on the game's own thread.
+bool TryBootstrap(bool verbose){
+    if(InterlockedCompareExchange(&bootstrapFinished,0,0))return true;
+    if(InterlockedCompareExchange(&bootstrapBusy,1,0))return false;
+    struct Release {~Release(){InterlockedExchange(&bootstrapBusy,0);}} release;
+    if(InterlockedCompareExchange(&bootstrapFinished,0,0))return true;
+    try{
+        if(!pathsPrepared){
+            pathsPrepared=PreparePaths();
+            if(!pathsPrepared){QueueRadioWorkerLog("Cannot determine game path");InterlockedExchange(&bootstrapFinished,1);return true;}
+        }
+        if(!ValidateLayout(verbose))return false;
+        InstallRuntimeHooks();
+        if(gameService||menuService)InterlockedExchange(&hooksReady,1);
+        InterlockedExchange(&bootstrapFinished,1);
+        RadioBootStage("SA.AmbientRadio v3: verified hook bootstrap finished\r\n");
+        return true;
+    }catch(const std::exception& e){
+        QueueRadioWorkerLog(std::string("Bootstrap failed: ")+e.what());
+        InterlockedExchange(&bootstrapFinished,1);return true;
     }
-} pluginInstance;
+}
+DWORD WINAPI BootstrapWorker(void* heldModule){
+    // Modern UAL calls InitializeASI synchronously after LoadLibrary returns.
+    // The fallback supports legacy loaders and waits out an early packed image.
+    Sleep(100);
+    if(!InterlockedCompareExchange(&bootstrapFinished,0,0)){
+        RadioBootStage("SA.AmbientRadio v3: deferred bootstrap thread running\r\n");
+        const bool candidate=IsGameCandidate();
+        const unsigned attempts=candidate?150:1;
+        for(unsigned i=0;i<attempts;++i){
+            if(TryBootstrap(i==0||i+1==attempts))break;
+            if(i+1<attempts)Sleep(200);
+        }
+        if(!InterlockedCompareExchange(&bootstrapFinished,0,0)){
+            QueueRadioWorkerLog("Bootstrap could not validate game layout; native audio retained");
+            RadioBootStage("SA.AmbientRadio v3: verified classic game layout not found\r\n");
+            // An explicit loader callback can still retry later.
+        }
+    }
+    FreeLibraryAndExitThread(static_cast<HMODULE>(heldModule),0);
+    return 0;
+}
+}
+extern "C" void __cdecl InitializeASI(){
+    RadioBootStage("SA.AmbientRadio v3: InitializeASI export called\r\n");
+    TryBootstrap(true);
+}
+extern "C" void WINAPI QueueRadioBootstrap(HMODULE module){
+    // Retain a reference until the deferred worker exits. Never wait under the
+    // loader lock; the thread begins only after process-attach returns.
+    HMODULE held=nullptr;
+    if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+        reinterpret_cast<LPCWSTR>(&QueueRadioBootstrap),&held)){
+        RadioBootStage("SA.AmbientRadio v3: could not retain module for deferred startup\r\n");return;
+    }
+    HANDLE thread=CreateThread(nullptr,0,BootstrapWorker,held,0,nullptr);
+    if(thread){CloseHandle(thread);}
+    else {
+        // Do not FreeLibrary under the loader lock. A failed thread can still
+        // be recovered by the InitializeASI export; the reference is harmless.
+        RadioBootStage("SA.AmbientRadio v3: deferred thread creation failed\r\n");
+    }
+    (void)module;
 }

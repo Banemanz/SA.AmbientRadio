@@ -1,5 +1,6 @@
 #pragma once
 #include "Archive.h"
+#include "DefaultIni.h"
 #include <cmath>
 #include <cctype>
 #include <map>
@@ -29,13 +30,7 @@ struct Config {
     int maxCars=6;
     float iconScale=.10f,iconY=.05f;
 };
-inline std::string DefaultIni() {
-    std::string s="# SA.AmbientRadio - station files are relative to the game folder (scripts fallback, or absolute).\n"
-      "# SA:1 through SA:11 read the installed game's native archives.\n"
-      "[SETTINGS]\nAmbientRadio=1\nPlayerRadio=1\nPauseMenuRadio=1\nRadioIconHud=0\nMenuRadioUniformHighlight=1\nMenuRadioSelectionSquare=1\nRadioAutoTune=1\nScriptIntegration=1\nRadioIconScale=0.10\nRadioIconY=0.05\nAmbientRadioDistance=24\nFullVolumeDistance=5\nAmbientRadioVolume=0.8\nInsideVehicleVolume=0.45\nMaxAmbientCars=6\n\n[STATIONS]\n";
-    for(size_t i=0;i<Names.size();++i)s+=std::string(Names[i])+" | SA:"+std::to_string(i+1)+"\n";
-    return s+"\n[STATIONICONS]\n# Station Name | png_basename\n\n[VEHICLES]\n# model ID | Station Name\n\n[NORADIO]\n# model ID\n\n[STARTOFFSET]\n# Station Name | seconds\n";
-}
+inline std::string DefaultIni() {return DefaultIniText;}
 inline Config ReadConfig(const fs::path& path) {
     Config c; std::ifstream f(path);
     if(!f){
