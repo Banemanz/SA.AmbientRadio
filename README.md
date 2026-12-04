@@ -14,13 +14,20 @@ not a port for the Definitive Edition, Steam executable or mobile versions.
 
 1. Open the [Actions tab](https://github.com/Banemanz/SA.AmbientRadio/actions)
    and download the Win32 artifact of a successful build.
-2. Install a compatible ASI loader. Put `SA.AmbientRadio.asi` in the game's
-   `scripts` directory and `bass.dll` next to `gta_sa.exe` (or in the
-   loader's DLL search path). Do not overwrite a newer shared BASS DLL.
+2. Install a compatible ASI loader. Put **both** `SA.AmbientRadio.asi` and
+   `bass2.dll` in the game's `scripts` directory (or together in a ModLoader
+   mod directory). The new ASI loads the private DLL explicitly; it also checks
+   the game root. Leave any other mod's `bass.dll` untouched.
+   The previous build's `bass.dll` is no longer needed by this mod.
 3. Optionally copy `SA.AmbientRadio.ini.example` to
    `scripts/SA.AmbientRadio.ini`. Otherwise a clean INI is generated on startup.
 4. Leave the original `audio/CONFIG` and `audio/streams` files in place.
-   See `scripts/SA.AmbientRadio.log` for archive/codec and hook diagnostics.
+   See `scripts/SA.AmbientRadio.log` for attach, executable fingerprint,
+   hook, BASS and archive/codec diagnostics. If `scripts` is not writable,
+   diagnostics fall back to the ASI directory or game root.
+   The INI and initial log are created before any game hook or BASS load.
+   If neither appears, the ASI loader did not attach the DLL (or the locations
+   are not writable); check the ASI loader's own log.
 
 The mod never writes or extracts game audio, and no Rockstar assets are shipped.
 Native radio remains available if BASS initialization or hook validation fails.
@@ -109,8 +116,12 @@ These examples are not inserted into the generated INI.
   variants, rather than emulating the native DJ, random ad and mission-dependent
   selection rules. WCTR is included; User Tracks and emergency/special vehicle
   audio remain native. This is a deliberate first-port limitation.
-- All radio, frontend and HUD call sites are checked against expected original
-  CALL targets before patching. The only native audio volume interception is
+- The classic 1.0 US address layout is validated with multiple CALL anchors,
+  even when the executable entry fingerprint has been modified. Audio service
+  hooks chain existing executable CALL targets; other integration groups are
+  checked separately against expected original targets before patching. A
+  pause-menu or HUD conflict does not disable ambient playback. Player/menu
+  replacements remain disabled if safe native volume suppression is unavailable. The only native audio volume interception is
   the radio-track manager's own channel update; cutscene and ambience radio
   overrides retain priority. Missing or failed streams do not silence native
   playback. Custom selection is remembered per vehicle reference and transferred from Audio Setup during the session; the native settings file retains
@@ -131,8 +142,10 @@ msbuild SAAmbientRadio.vcxproj /m /p:Configuration="Release GTASA" /p:Platform=W
 
 Output: `bin/GTASA/Release/SA.AmbientRadio.asi`. Actions automatically runs
 the synthetic archive/timeline/INI tests, IMA decoder and real BASS loop tests,
-builds the pinned SDK and plugin, and packages the ASI, BASS DLL, example INI and
-this README. No game install is needed to build.
+builds the pinned SDK and plugin, verifies the actual ASI has no BASS DLL import,
+loads it in a synthetic Win32 executable (including a modified call layout)
+with no audio runtime present, and packages the ASI, private bass2.dll, example
+INI and this README. No game install is needed to build.
 
 Linux portable regressions:
 

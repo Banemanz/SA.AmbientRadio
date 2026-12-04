@@ -46,7 +46,8 @@ station; intro/outro pairs). Sentinel 1922.
 - Audio.h: unique BASS handle ownership, worker queue, cancellable requests,
   catalog, per-channel generation via cancellation tickets, async seek to
   current time after open.
-- Main.cpp: verified exclusive CALL hooks, pool-ref-based emitters, player and
+- BassApi.h: explicit private bass2.dll loader, ABI and export checks. No static BASS import.
+- Main.cpp: verified independent CALL hook groups, pool-ref-based emitters, player and
   frontend/HUD integration, native fallbacks, logo cache and rendering.
 - Build: Win32 GitHub Actions runner, SDK pin, synthetic regression tests and
   BASS decode test; output ASI and DLL in ZIP.
@@ -60,7 +61,9 @@ may retain short native tuning effects. Native DJ/advert/mission-sensitive
 broadcast scheduling is not yet recreated; the schedule is deterministic.
 The additional station page is controlled through the stock radio option's
 left/right input, not custom mouse hit-testing. Per-session custom selection is tracked by pool reference and propagated from Audio Setup; it is not part of native saved settings. User Tracks/emergency/special audio stay
-native. Other ASIs that redirect any required CALL cause a fail-closed startup.
+native. Other ASIs that redirect optional CALL groups no longer stop the
+entire mod. The corresponding feature is left native where its group cannot be
+installed; existing audio service CALLs are chained after layout verification.
 No game executable or real audio banks were available for live validation.
 
 ## Test checklist for the next session
@@ -85,3 +88,36 @@ No game executable or real audio banks were available for live validation.
 
 Portable Linux tests passed. The Windows workflow is the authoritative
 Win32 compile and BASS runtime check; gameplay requires a genuine SA install.
+
+
+## Startup diagnostics / private runtime revision
+
+Reported symptom: no INI, log or audible behavior on first public SA build.
+Original silent paths were the hard-linked bass.dll import, early SDK version
+return and dependence on RenderWare init; a single unrelated hook conflict
+also aborted all features. The revised ASI:
+
+- Has no static BASS import. Resolve the pinned BASS 2.4 exports from
+  `bass2.dll` at ASI directory, scripts, then game root; no shared bass.dll
+  fallback. Check ABI and log each failed Win32 path/error.
+- Writes attach log and default INI before executable layout validation.
+  Uses expected data ranges and 13 original CALL anchors, allowing a modified
+  0x401000 fingerprint when enough independent anchors match.
+- Hooks each audio service CALL independently, preserving an existing
+  executable destination; first native audio service boots audio on the
+  game thread even if RenderWare init has already happened.
+- Separates volume, station inputs, menu, HUD and SCM hook groups. Ambient
+  emitters remain usable when an unrelated menu/HUD hook is preoccupied.
+- Uses the SDK-verified 0x53D910 shutdown CALL (CGame::ShutdownRenderWare,
+  original 0x53BB80) to stop streams/worker and unload the private library
+  outside the loader lock. Process-lifetime holders avoid worker joins from
+  CRT static destruction on abnormal exit.
+- The Windows workflow checks PE dependencies, exercises the renamed DLL
+  with the real BASS looping regressions, and loads the actual ASI into a
+  synthetic 1.0-style image with a deliberate optional hook conflict and
+  missing DLL. This is not a replacement for live gameplay testing.
+
+Expected initial log: ASI attached -> INI read -> executable fingerprint /
+anchor counts -> hook groups -> Effective features -> first native audio
+service -> private BASS loaded -> device -> per-station native table counts ->
+catalog ready. The first missing stage is the next debugging target.

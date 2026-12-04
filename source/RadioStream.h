@@ -1,6 +1,6 @@
 #pragma once
 #include "ImaWave.h"
-#include "bass/bass.h"
+#include "BassApi.h"
 #include <atomic>
 #include <memory>
 #include <cmath>
@@ -37,7 +37,7 @@ inline HSTREAM OpenBroadcastFile(const std::string& path, DWORD flags = BASS_SAM
         const bool badFact = f->wave.IgnoredFact();
         const BASS_FILEPROCS procs{ImaBassFile::Close, ImaBassFile::Length, ImaBassFile::Read, ImaBassFile::Seek};
         auto* raw = f.release();
-        HSTREAM stream = BASS_StreamCreateFileUser(STREAMFILE_NOBUFFER, flags, &procs, raw);
+        HSTREAM stream = sa_radio::bass::BASS_StreamCreateFileUser(STREAMFILE_NOBUFFER, flags, &procs, raw);
         if (!stream) ImaBassFile::Close(raw);
         ImaBassFile::Release(raw);
         if (stream) {
@@ -46,7 +46,7 @@ inline HSTREAM OpenBroadcastFile(const std::string& path, DWORD flags = BASS_SAM
             return stream;
         }
     }
-    return BASS_StreamCreateFile(FALSE, path.c_str(), 0, 0, flags);
+    return sa_radio::bass::BASS_StreamCreateFile(FALSE, path.c_str(), 0, 0, flags);
 }
 
 inline double WrapBroadcastMs(double ms, double duration) {
@@ -58,27 +58,27 @@ inline double WrapBroadcastMs(double ms, double duration) {
 // BASS positions are decoded PCM bytes (NOT compressed WAV bytes). Explicitly
 // clear trim/loop markers; the entire broadcast is the loop. Verify each seek.
 inline bool SeekBroadcast(HSTREAM stream, double timeline, const std::string& label) {
-    BASS_ChannelSetPosition(stream, 0, BASS_POS_LOOP);
-    BASS_ChannelSetPosition(stream, 0, BASS_POS_END);
-    const QWORD length = BASS_ChannelGetLength(stream, BASS_POS_BYTE);
+    sa_radio::bass::BASS_ChannelSetPosition(stream, 0, BASS_POS_LOOP);
+    sa_radio::bass::BASS_ChannelSetPosition(stream, 0, BASS_POS_END);
+    const QWORD length = sa_radio::bass::BASS_ChannelGetLength(stream, BASS_POS_BYTE);
     if (length == QWORD(-1) || !length) {
         QueueRadioWorkerLog("Radio: invalid stream length (" + label + ")");
         return false;
     }
-    const double duration = BASS_ChannelBytes2Seconds(stream, length)*1000.0;
+    const double duration = sa_radio::bass::BASS_ChannelBytes2Seconds(stream, length)*1000.0;
     if (!std::isfinite(duration) || duration <= 0) return false;
     const double ms = WrapBroadcastMs(timeline, duration);
-    const QWORD pos = BASS_ChannelSeconds2Bytes(stream, ms/1000.0);
-    if (pos == QWORD(-1) || !BASS_ChannelSetPosition(stream, pos, BASS_POS_BYTE)) {
+    const QWORD pos = sa_radio::bass::BASS_ChannelSeconds2Bytes(stream, ms/1000.0);
+    if (pos == QWORD(-1) || !sa_radio::bass::BASS_ChannelSetPosition(stream, pos, BASS_POS_BYTE)) {
         QueueRadioWorkerLog("Radio: seek failed (" + label + "), requested " +
-            std::to_string(ms) + " ms; BASS error " + std::to_string(BASS_ErrorGetCode()));
+            std::to_string(ms) + " ms; BASS error " + std::to_string(sa_radio::bass::BASS_ErrorGetCode()));
         return false;
     }
-    const QWORD actual = BASS_ChannelGetPosition(stream, BASS_POS_BYTE);
+    const QWORD actual = sa_radio::bass::BASS_ChannelGetPosition(stream, BASS_POS_BYTE);
     QueueRadioWorkerLog("Radio: [" + label + "] seek " + std::to_string(ms) +
         " / " + std::to_string(duration) + " ms (full-file loop)");
     if (actual != QWORD(-1)) {
-        const double actualMs = BASS_ChannelBytes2Seconds(stream, actual)*1000.0;
+        const double actualMs = sa_radio::bass::BASS_ChannelBytes2Seconds(stream, actual)*1000.0;
         if (std::fabs(actualMs-ms) > 250)
             QueueRadioWorkerLog("Radio: seek mismatch (" + label + ") " +
                 std::to_string(ms) + " -> " + std::to_string(actualMs) + " ms");

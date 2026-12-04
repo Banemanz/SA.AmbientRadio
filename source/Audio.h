@@ -14,10 +14,10 @@ namespace sa_radio {
 struct Stream {
     HSTREAM handle=0;
     explicit Stream(HSTREAM h=0):handle(h){}
-    ~Stream(){if(handle)BASS_StreamFree(handle);}
+    ~Stream(){if(handle)sa_radio::bass::BASS_StreamFree(handle);}
     Stream(Stream&& other) noexcept:handle(other.handle){other.handle=0;}
     Stream& operator=(Stream&& other) noexcept {
-        if(this!=&other) {if(handle)BASS_StreamFree(handle);handle=other.handle;other.handle=0;}
+        if(this!=&other) {if(handle)sa_radio::bass::BASS_StreamFree(handle);handle=other.handle;other.handle=0;}
         return *this;
     }
     Stream(const Stream&)=delete;
@@ -40,15 +40,15 @@ inline Stream OpenSource(const Source& src,DWORD flags) {
     char magic[4]={};if(p->file.Read(magic,4)!=4||std::memcmp(magic,"OggS",4)||!p->file.Seek(0))return Stream();
     auto* raw=p.release();
     const BASS_FILEPROCS procs={ArchiveBass::Close,ArchiveBass::Length,ArchiveBass::Read,ArchiveBass::Seek};
-    const HSTREAM h=BASS_StreamCreateFileUser(STREAMFILE_NOBUFFER,flags,&procs,raw);
+    const HSTREAM h=sa_radio::bass::BASS_StreamCreateFileUser(STREAMFILE_NOBUFFER,flags,&procs,raw);
     if(!h)ArchiveBass::Close(raw);
     ArchiveBass::Release(raw);
     return Stream(h);
 }
 inline double Length(HSTREAM h) {
-    const auto n=BASS_ChannelGetLength(h,BASS_POS_BYTE);
+    const auto n=sa_radio::bass::BASS_ChannelGetLength(h,BASS_POS_BYTE);
     if(n==QWORD(-1))return 0;
-    const double s=BASS_ChannelBytes2Seconds(h,n);
+    const double s=sa_radio::bass::BASS_ChannelBytes2Seconds(h,n);
     return std::isfinite(s)&&s>0?s:0;
 }
 struct Station {
@@ -98,7 +98,7 @@ public:
     void Start(DWORD device) {
         stopping=false;
         thread=std::thread([this,device]{
-            BASS_SetDevice(device);
+            sa_radio::bass::BASS_SetDevice(device);
             for(;;){
                 std::function<void()> job;
                 {std::unique_lock<std::mutex> lock(m);cv.wait(lock,[this]{return stopping||!jobs.empty();});
@@ -139,7 +139,7 @@ public:
         if(station!=requested||track!=pos.track){
             Stop();station=requested;track=pos.track;
         }
-        if(stream.handle && BASS_ChannelIsActive(stream.handle)==BASS_ACTIVE_STOPPED) {
+        if(stream.handle && sa_radio::bass::BASS_ChannelIsActive(stream.handle)==BASS_ACTIVE_STOPPED) {
             stream=Stream();retryAfter=0;
         }
         if(pending.valid()&&pending.wait_for(std::chrono::seconds(0))==std::future_status::ready) {
@@ -148,16 +148,16 @@ public:
             if(stream.handle){
                 // Seeking after async load aligns to *current* broadcast time.
                 if(s.tracks.size()==1){
-                    BASS_ChannelSetPosition(stream.handle,0,BASS_POS_LOOP);
-                    BASS_ChannelSetPosition(stream.handle,0,BASS_POS_END);
+                    sa_radio::bass::BASS_ChannelSetPosition(stream.handle,0,BASS_POS_LOOP);
+                    sa_radio::bass::BASS_ChannelSetPosition(stream.handle,0,BASS_POS_END);
                 }
-                const auto n=BASS_ChannelSeconds2Bytes(stream.handle,pos.seconds);
-                if(n==QWORD(-1)||!BASS_ChannelSetPosition(stream.handle,n,BASS_POS_BYTE)){
+                const auto n=sa_radio::bass::BASS_ChannelSeconds2Bytes(stream.handle,pos.seconds);
+                if(n==QWORD(-1)||!sa_radio::bass::BASS_ChannelSetPosition(stream.handle,n,BASS_POS_BYTE)){
                     stream=Stream();retryAfter=now+2;
                 }else{
-                    BASS_ChannelSetAttribute(stream.handle,BASS_ATTRIB_VOL,volume);
-                    BASS_ChannelSetAttribute(stream.handle,BASS_ATTRIB_PAN,pan);
-                    if(!BASS_ChannelPlay(stream.handle,FALSE)){stream=Stream();retryAfter=now+2;}
+                    sa_radio::bass::BASS_ChannelSetAttribute(stream.handle,BASS_ATTRIB_VOL,volume);
+                    sa_radio::bass::BASS_ChannelSetAttribute(stream.handle,BASS_ATTRIB_PAN,pan);
+                    if(!sa_radio::bass::BASS_ChannelPlay(stream.handle,FALSE)){stream=Stream();retryAfter=now+2;}
                 }
             }else retryAfter=now+2;
         }
@@ -174,8 +174,8 @@ public:
             });
         }
         if(stream.handle) {
-            BASS_ChannelSetAttribute(stream.handle,BASS_ATTRIB_VOL,volume);
-            BASS_ChannelSetAttribute(stream.handle,BASS_ATTRIB_PAN,pan);
+            sa_radio::bass::BASS_ChannelSetAttribute(stream.handle,BASS_ATTRIB_VOL,volume);
+            sa_radio::bass::BASS_ChannelSetAttribute(stream.handle,BASS_ATTRIB_PAN,pan);
         }
         return stream.handle!=0;
     }

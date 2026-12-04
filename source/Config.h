@@ -38,7 +38,10 @@ inline std::string DefaultIni() {
 }
 inline Config ReadConfig(const fs::path& path) {
     Config c; std::ifstream f(path);
-    if(!f){std::ofstream o(path);o<<DefaultIni();o.close();f.open(path);}
+    if(!f){
+        std::error_code ec;
+        if(!fs::exists(path,ec)&&!ec){std::ofstream o(path);o<<DefaultIni();o.close();f.open(path);}
+    }
     std::istringstream fallback(DefaultIni()); std::istream& in=f?static_cast<std::istream&>(f):fallback;
     std::string section,line; std::map<std::string,double> offsets;
     while(std::getline(in,line)) {
