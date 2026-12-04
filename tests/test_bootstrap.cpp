@@ -58,7 +58,7 @@ static void PopulateFakeLayout(bool noService){
     // the pinned SDK CMenuManager offsets. On audio setup Tick never accesses pools.
     const unsigned char vol=64,radio=1,active=1,page=3;
     Bytes(0xBA6748+0x50,&vol,1);Bytes(0xBA6748+0x52,&radio,1);
-    Bytes(0xBA6748+0x5C,&active,1);Bytes(0xBA6748+0x159,&page,1);
+    Bytes(0xBA6748+0x5C,&active,1);Bytes(0xBA6748+0x15D,&page,1);
 }
 int main(int argc,char** argv){
     const std::string mode=argc>1?argv[1]:"plain";

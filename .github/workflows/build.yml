@@ -27,30 +27,30 @@ jobs:
         shell: cmd
         run: |
           call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\Common7\Tools\VsDevCmd.bat" -arch=x86
-          if errorlevel 1 exit /b 1
+          if not "%ERRORLEVEL%"=="0" exit /b 1
           cl /nologo /std:c++17 /EHsc /W4 /Fe:radio-test.exe tests\test_radio.cpp
-          if errorlevel 1 exit /b 1
+          if not "%ERRORLEVEL%"=="0" exit /b 1
           radio-test.exe
-          if errorlevel 1 exit /b 1
+          if not "%ERRORLEVEL%"=="0" exit /b 1
       - name: Run IMA ADPCM streaming regressions
         shell: cmd
         run: |
           call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\Common7\Tools\VsDevCmd.bat" -arch=x86
-          if errorlevel 1 exit /b 1
+          if not "%ERRORLEVEL%"=="0" exit /b 1
           cl /nologo /std:c++17 /EHsc /W4 /Fe:ima-test.exe tests\test_ima.cpp
-          if errorlevel 1 exit /b 1
+          if not "%ERRORLEVEL%"=="0" exit /b 1
           ima-test.exe
-          if errorlevel 1 exit /b 1
+          if not "%ERRORLEVEL%"=="0" exit /b 1
           cl /nologo /std:c++17 /EHsc /W4 /I "_deps\plugin-sdk\shared" /Fe:bass-loop-test.exe tests\test_bass_loop.cpp
-          if errorlevel 1 exit /b 1
+          if not "%ERRORLEVEL%"=="0" exit /b 1
           copy /Y "_deps\plugin-sdk\shared\bass\bass.dll" bass2.dll
-          if errorlevel 1 exit /b 1
+          if not "%ERRORLEVEL%"=="0" exit /b 1
           bass-loop-test.exe
-          if errorlevel 1 exit /b 1
+          if not "%ERRORLEVEL%"=="0" exit /b 1
           cl /nologo /std:c++17 /EHsc /W4 /I "_deps\plugin-sdk\shared" /Fe:catalog-test.exe tests\test_catalog.cpp
-          if errorlevel 1 exit /b 1
+          if not "%ERRORLEVEL%"=="0" exit /b 1
           catalog-test.exe
-          if errorlevel 1 exit /b 1
+          if not "%ERRORLEVEL%"=="0" exit /b 1
       - name: Build Plugin-SDK for GTA San Andreas (Win32 Release)
         shell: cmd
         env:
@@ -58,21 +58,21 @@ jobs:
         run: |
           cd /d "%PLUGIN_SDK_DIR%"
           call "tools\generate\Visual Studio.bat"
-          if errorlevel 1 exit /b 1
+          if not "%ERRORLEVEL%"=="0" exit /b 1
           msbuild plugin.sln /m /t:plugin_sa /p:Configuration=Release /p:Platform="Mixed Platforms" /v:minimal
-          if errorlevel 1 exit /b 1
+          if not "%ERRORLEVEL%"=="0" exit /b 1
       - name: Build SAAmbientRadio.asi (Win32 Release)
         shell: cmd
         env:
           PLUGIN_SDK_DIR: ${{ github.workspace }}\_deps\plugin-sdk
         run: |
           msbuild SAAmbientRadio.vcxproj /m /p:Configuration="Release GTASA" /p:Platform=Win32 /v:minimal
-          if errorlevel 1 exit /b 1
+          if not "%ERRORLEVEL%"=="0" exit /b 1
       - name: Verify actual ASI INI creation and native frame/menu integration
         shell: cmd
         run: |
           call "%ProgramFiles%\Microsoft Visual Studio\2022\Enterprise\Common7\Tools\VsDevCmd.bat" -arch=x86
-          if errorlevel 1 exit /b 1
+          if not "%ERRORLEVEL%"=="0" exit /b 1
           dumpbin /dependents bin\GTASA\Release\SAAmbientRadio.asi > asi-dependencies.txt
           type asi-dependencies.txt
           findstr /I /C:"bass.dll" /C:"bass2.dll" asi-dependencies.txt >nul
@@ -80,28 +80,28 @@ jobs:
           dumpbin /exports bin\GTASA\Release\SAAmbientRadio.asi > asi-exports.txt
           type asi-exports.txt
           findstr /C:"InitializeASI" asi-exports.txt >nul
-          if errorlevel 1 exit /b 1
+          if not "%ERRORLEVEL%"=="0" exit /b 1
           mkdir smoke
           cl /nologo /std:c++17 /EHsc /MT /Fe:smoke\bootstrap-test.exe tests\test_bootstrap.cpp /link /BASE:0x400000 /FIXED /DYNAMICBASE:NO /INCREMENTAL:NO
-          if errorlevel 1 exit /b 1
+          if not "%ERRORLEVEL%"=="0" exit /b 1
           mkdir smoke\mods\AmbientRadio
           copy /Y bin\GTASA\Release\SAAmbientRadio.asi smoke\mods\AmbientRadio\SAAmbientRadio.asi
-          if errorlevel 1 exit /b 1
+          if not "%ERRORLEVEL%"=="0" exit /b 1
           copy /Y smoke\bootstrap-test.exe smoke\gta_sa.exe
-          if errorlevel 1 exit /b 1
+          if not "%ERRORLEVEL%"=="0" exit /b 1
           cd smoke
           bootstrap-test.exe
-          if errorlevel 1 exit /b 1
+          if not "%ERRORLEVEL%"=="0" exit /b 1
           bootstrap-test.exe fake
-          if errorlevel 1 exit /b 1
+          if not "%ERRORLEVEL%"=="0" exit /b 1
           bootstrap-test.exe legacy
-          if errorlevel 1 exit /b 1
+          if not "%ERRORLEVEL%"=="0" exit /b 1
           gta_sa.exe delayed
-          if errorlevel 1 exit /b 1
+          if not "%ERRORLEVEL%"=="0" exit /b 1
           copy /Y ..\bass2.dll mods\AmbientRadio\bass2.dll
-          if errorlevel 1 exit /b 1
+          if not "%ERRORLEVEL%"=="0" exit /b 1
           bootstrap-test.exe with-bass
-          if errorlevel 1 exit /b 1
+          if not "%ERRORLEVEL%"=="0" exit /b 1
       - name: Package ASI and private BASS runtime
         shell: pwsh
         env:

@@ -1,7 +1,7 @@
 #pragma once
-// Shared by the raw PE bootstrap and regular config parser.
+// Shared by the module-relative Win32 initializer and config parser.
 namespace sa_radio {
-inline constexpr char DefaultIniText[]=R"ARINI(# SA.AmbientRadio - station files are relative to the game folder (scripts fallback, or absolute).
+inline constexpr char DefaultIniText[]=R"ARINI(# SA.AmbientRadio - station files are relative to the game folder (INI folder fallback, or absolute).
 # SA:1 through SA:11 read the installed game's native archives.
 [SETTINGS]
 AmbientRadio=1

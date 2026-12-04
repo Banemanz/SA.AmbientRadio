@@ -78,7 +78,11 @@ inline Catalog LoadCatalog(const Config& config,const fs::path& game,const fs::p
         s.slot=spec.native?spec.native:(i<11?int(i+1):1);
         if(spec.native && archive)for(int id:native[spec.native])s.Add(idx.Track(id));
         else if(!spec.native) {
+            #if defined(__cpp_char8_t)
+            fs::path p=fs::path(std::u8string(reinterpret_cast<const char8_t*>(spec.file.data()),spec.file.size()));
+#else
             fs::path p=fs::u8path(spec.file);
+#endif
             if(p.is_relative()){
                 std::error_code ec;
                 const auto fromGame=game/p;

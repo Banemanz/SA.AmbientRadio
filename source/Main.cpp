@@ -23,6 +23,10 @@
 
 
 using namespace sa_radio;
+// Cross-check the fixture's native offsets against the exact pinned SDK.
+static_assert(offsetof(CMenuManager,m_nPrefsRadioStation)==0x52);
+static_assert(offsetof(CMenuManager,m_bMenuActive)==0x5C);
+static_assert(offsetof(CMenuManager,m_nCurrentMenuPage)==0x15D);
 namespace {
 std::mutex logMutex;
 fs::path logPath;
@@ -374,7 +378,14 @@ void FontText(float x,float y,float sx,float sy,const char* label,CRGBA rgba) {
 }
 RwTexture* Icon(int station) {
     if(!Defined(station))return nullptr;
-    if(!logosLoaded){logosLoaded=true;logos.LoadAllSpritesFromFolder((scriptsDir/"SA.AmbientRadio"/"icons").string());}
+    if(!logosLoaded){
+        logosLoaded=true;
+        const auto folder=scriptsDir/"SA.AmbientRadio"/"icons";
+        std::error_code ec;
+        if(fs::is_directory(folder,ec)){
+            try{logos.LoadAllSpritesFromFolder(folder.string());}catch(const std::exception&){}
+        }
+    }
     const auto& spec=catalog[station].spec;
     auto key=Lower(spec.name);
     auto c=logoCache.find(key);if(c!=logoCache.end())return c->second;
